@@ -1,0 +1,80 @@
+package io.github.offlineglass.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.MaterialTheme
+import io.github.offlineglass.ui.ManagerMaterialText as Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import io.github.offlineglass.R
+
+internal const val PROJECT_GITHUB_URL = "https://github.com/big-dictator/LiquidTab"
+internal const val MYHYPEROS_GITHUB_URL = "https://github.com/aaANDkk/MyHyperOS"
+
+@Composable
+internal fun AuthorInfoPage(padding: PaddingValues) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(
+        start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp,
+        bottom = padding.calculateBottomPadding() + 20.dp)) {
+        item { AuthorInfoContent() }
+    }
+}
+
+@Composable
+internal fun AuthorInfoContent(miuix: Boolean = false) {
+    val uriHandler = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ProfileInfoCard(
+            "bigdictator（原作者）",
+            "上游 LiquidTab 原作者，本项目完整保留其 Glasmio 连续圆角与 UI 架构。欢迎在酷安关注原作者动态。",
+            R.drawable.module_author,
+            AUTHOR_COOLAPK_URL,
+            miuix,
+        )
+        InfoLinkCard(
+            miuix,
+            "上游项目 · LiquidTab (GitHub)",
+            "查看原作者 big-dictator 的 LiquidTab 开源项目与完整许可（GPL-3.0）。",
+            { uriHandler.openUri(PROJECT_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
+            "MyHyperOS · GitHub",
+            "基于 LiquidTab v3.0.2 精简提取的纯 Glasmio 连续圆角分支（仅保留 HyperOS 系统界面、桌面、智能助理与手机管家圆角，去除液态玻璃与模糊材质）。",
+            { uriHandler.openUri(MYHYPEROS_GITHUB_URL) },
+        )
+    }
+}
+
+/** Use the same preference layout and trailing arrow as the other home cards. */
+@Composable
+internal fun InfoLinkCard(
+    miuix: Boolean,
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    if (miuix) {
+        ManagerStyleCard(Modifier.fillMaxWidth()) {
+            ManagerArrowPreference(title = title, summary = summary,
+                startAction = leading, onClick = onClick)
+        }
+    } else {
+        ManagerMaterialCard(modifier = Modifier.fillMaxWidth(), onClick = onClick,
+            shape = MaterialTheme.shapes.extraLarge) {
+            androidx.compose.material3.ListItem(
+                headlineContent = { Text(title) },
+                supportingContent = { Text(summary) },
+                leadingContent = leading,
+                trailingContent = {
+                    androidx.compose.material3.Icon(
+                        androidx.compose.material.icons.Icons.Filled.ChevronRight, null)
+                },
+            )
+        }
+    }
+}
