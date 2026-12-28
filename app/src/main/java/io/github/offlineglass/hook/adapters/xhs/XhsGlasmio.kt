@@ -231,7 +231,6 @@ internal class XhsGlasmio(
         if (disposed || next === observer) return
         unobserveWindow()
         observer = next
-        canvasLayer?.let { next.addOnPreDrawListener(it) }
         next.addOnScrollChangedListener(scroll)
         next.addOnWindowFocusChangeListener(focus)
         if (!active && host.hasWindowFocus()) focus.onWindowFocusChanged(true)
@@ -239,7 +238,6 @@ internal class XhsGlasmio(
 
     private fun unobserveWindow() {
         observer?.takeIf { it.isAlive }?.let {
-            canvasLayer?.let { layer -> it.removeOnPreDrawListener(layer) }
             it.removeOnScrollChangedListener(scroll)
             it.removeOnWindowFocusChangeListener(focus)
         }

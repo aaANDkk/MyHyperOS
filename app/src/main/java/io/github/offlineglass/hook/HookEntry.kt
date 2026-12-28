@@ -177,7 +177,7 @@ class HookEntry {
                     val activity = param.thisObject as? Activity ?: return
                     val event = param.args.firstOrNull() as? MotionEvent ?: return
                     if (!spec.covers(activity.packageName)) return
-                    HookCoordinator.onWindowTouch(activity, event)
+                    GlassInstaller.notifyWindowTouch(activity, event)
                 }
             })
         }
