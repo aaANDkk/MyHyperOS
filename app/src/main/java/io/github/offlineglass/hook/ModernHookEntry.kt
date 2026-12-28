@@ -40,14 +40,6 @@ class ModernHookEntry : XposedModule() {
         runCatching {
             com.aritxonly.myhypermodifier.HyperModifierEntry.onPackageLoaded(this, param)
         }.onFailure { XposedBridge.log("MyHyperOS HyperModifier early hook failed: $it") }
-        if (param.packageName == "android" || param.packageName == "system") {
-            runCatching {
-                io.github.offlineglass.hook.themecrack.ThemeCrackHook.installSystemServer(
-                    this,
-                    param.defaultClassLoader,
-                )
-            }.onFailure { XposedBridge.log("MyHyperOS theme-crack framework fallback failed: $it") }
-        }
         runCatching {
             io.github.offlineglass.hook.themecrack.ThemeCrackHook.installForPackage(
                 this,

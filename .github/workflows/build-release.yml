@@ -103,11 +103,13 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.1 更新内容
-            - **修复主题破解不生效**：严格按照 `HyperOS主题破解 1.0` 的 DexKit 查询语义改为字符串包含匹配（原版默认 `SIMILAR_REGEX`），并补齐 `android` 系统框架作用域与默认启用逻辑
-            - **主题破解同时保留**：系统框架 DRM、主题壁纸购买/大图标授权、智能助理付费小组件、系统桌面付费小组件（共 4 个作用域）
+            ### v1.5.2 更新内容
+            - **修复主题破解不生效**：严格按照 `HyperOS主题破解 1.0` 的 DexKit 查询语义改为字符串包含匹配（原版默认 `SIMILAR_REGEX`）
+            - **保持与原版一致的 4 个作用域**：系统框架（`system`）、主题壁纸、智能助理、系统桌面
+            - **主题破解默认启用**：与原版 APK 一致；仍可在「系统框架」页面关闭
+            - **主题破解覆盖**：系统框架 DRM、主题壁纸购买/大图标授权、智能助理付费小组件、系统桌面付费小组件
             - **系统桌面圆角/玻璃 hook 已移除**：只保留主题破解里的桌面付费小组件 hook
-            - **超级岛音乐封面、控制中心展开媒体大卡封面、手电筒焦点通知**：继续使用上一版的连续圆角修复
+            - **超级岛音乐封面、控制中心展开媒体大卡封面、手电筒焦点通知**：继续使用连续圆角修复
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
