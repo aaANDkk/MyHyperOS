@@ -281,7 +281,6 @@ internal class GlasmioPanel(
     @Composable private fun PanelContent(scene: Backdrop) {
         buttons?.let { it.Content(); return }
         if (channel) {
-            XhsChannelGlass(scene, lens)
             return
         }
         val density = LocalDensity.current

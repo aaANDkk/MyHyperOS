@@ -2,10 +2,6 @@ package com.aritxonly.myhypermodifier
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.compositeOver
-import com.materialkolor.PaletteStyle
-import com.materialkolor.dynamicColorScheme
-import com.materialkolor.dynamiccolor.ColorSpec
-import com.materialkolor.scheme.DynamicScheme
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
@@ -18,14 +14,8 @@ object MhmPresetColors {
 
     fun material(dark: Boolean): ColorScheme {
         val seed = if (dark) darkSeed else lightSeed
-        val preset = dynamicColorScheme(
-            primary = seed,
-            isDark = dark,
-            isAmoled = false,
-            style = PaletteStyle.TonalSpot,
-            specVersion = ColorSpec.SpecVersion.SPEC_2021,
-            platform = DynamicScheme.Platform.PHONE,
-        ).copy(primary = seed, onPrimary = Color.White)
+        val preset = (if (dark) androidx.compose.material3.darkColorScheme(primary = seed, onPrimary = Color.White)
+            else androidx.compose.material3.lightColorScheme(primary = seed, onPrimary = Color.White))
         // This is Deadliner's MiuixHyperOs background strategy: preset accent, HyperOS neutrals.
         val miuixDefaults = if (dark) darkColorScheme() else lightColorScheme()
         val background = if (dark) Color(0xFF000000) else Color(0xFFF3F3F3)

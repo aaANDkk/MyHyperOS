@@ -161,7 +161,15 @@ internal fun ControlCenterOutlineEditor(
     fun percent(control: ControlCenterLayout.Control): Float =
         control.cornerOverride(overrides) ?: 100f
     fun setGroupPercent(group: String, value: Float?) {
-        save(config.copy(systemUiControlRadii = ControlCenterLayout.withOverride(config.systemUiControlRadii, group, value)))
+        val next = if (value == null) {
+            config.systemUiControlRadii
+                .split(';')
+                .filter { it.isNotBlank() && !it.startsWith("$group=") }
+                .joinToString(";")
+        } else {
+            ControlCenterLayout.withOverride(config.systemUiControlRadii, group, value)
+        }
+        save(config.copy(systemUiControlRadii = next))
     }
 
     val selected = layout.controls.firstOrNull { it.key == selectedKey }
@@ -269,8 +277,8 @@ internal fun ControlCenterOutlineEditor(
                                             metrics = metrics,
                                             radius = radiusPx,
                                             color = glyphColor.copy(alpha = 0.8f),
-                                            cover = icons.mediaCover,
-                                            device = icons.mediaDevice,
+                                            cover = icons.mediaCoverExample,
+                                            device = icons.mediaDeviceExample,
                                             glasmio = config.systemUiGlasmioCurve,
                                         )
                                     }

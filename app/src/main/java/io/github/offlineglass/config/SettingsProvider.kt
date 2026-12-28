@@ -133,10 +133,6 @@ class SettingsProvider : ContentProvider() {
             return io.github.offlineglass.rendering.verifyExactOpticalWork()
         }
         if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_verify_manager_motion") {
-            return io.github.offlineglass.ui.verifyManagerBottomBarMotion()
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
             method == "debug_verify_blur_edges") {
             return runCatching {
                 io.github.offlineglass.rendering.BlurEdgeProbe.run(java.io.File(context.filesDir, "blur-edge-probe"))
