@@ -13,7 +13,6 @@ class SettingsProvider : ContentProvider() {
         // hooked application requests its configuration.
         context?.let {
             LocalSettings.applyFormalDefaultsOnce(it)
-            io.github.offlineglass.hook.adapters.mi_home.HomeRootController.ensureStarted(it)
         }
         return true
     }
@@ -104,10 +103,6 @@ class SettingsProvider : ContentProvider() {
             return Bundle().apply { putString("scope", ModernSettingsBridge.healthScopeStatus()) }
         }
         if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_verify_sidebar_material") {
-            return io.github.offlineglass.hook.adapters.securitycenter.SidebarMaterialProbe.run()
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
             method == "debug_sidebar_scope") {
             return Bundle().apply { putString("scope", ModernSettingsBridge.sidebarScopeStatus()) }
         }
@@ -121,16 +116,6 @@ class SettingsProvider : ContentProvider() {
                 putString("scope", ModernSettingsBridge.systemUiScopeStatus())
                 putString("deviceCenter", ModernSettingsBridge.deviceCenterScopeStatus())
             }
-        }
-        if (method == io.github.offlineglass.hook.adapters.personalassistant.AssistantDesktopReturn.METHOD) {
-            return io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.assistantDesktop(context)
-        }
-        val widgetHandoff = io.github.offlineglass.hook.adapters.personalassistant.AssistantStepHandoff
-        if (widgetHandoff.handles(method)) {
-            return widgetHandoff.receive(context, method, callingPackage, extras) ?: Bundle.EMPTY
-        }
-        if (method == io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.METHOD) {
-            return io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.acquire(context)
         }
         if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == io.github.offlineglass.hook.adapters.systemui.SystemUiBlur.REPORT) {
             return io.github.offlineglass.hook.adapters.systemui.SystemUiBlur.receiveReport(context, extras)

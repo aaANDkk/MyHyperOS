@@ -61,7 +61,10 @@ internal object SystemUiShadeOutline {
                     val host = binding.host.get() ?: return
                     val source = p.args[0] as? Outline ?: return
                     if (SystemUiVolumePopup.publish(host, source, binding.output, binding.rect)) {
-                        if (config.systemUiGlasmioCurve) binding.publishGlasmio(binding.output.radius)
+                        if (config.systemUiGlasmioCurve &&
+                            (SystemUiNativePathGlass.hasLayer(surface) || !SystemUiNativePathGlass.isRectangularNativeBlur(surface))) {
+                            binding.publishGlasmio(binding.output.radius)
+                        }
                         p.args[0] = binding.output
                         return
                     }
@@ -92,10 +95,14 @@ internal object SystemUiShadeOutline {
                         return
                     }
                     if (SystemUiGlass.isNativeSdfMorph(surface) && !SystemUiSecondaryRadius.active(surface)) return
-                    // Only publish a path to clipping owners after their rectangular
-                    // glass pass has been replaced, or to the track's clip-only parent.
-                    val continuousClip = host.clipToOutline && config.systemUiShadeContinuousCorners &&
-                        (host !== surface || SystemUiNativePathGlass.hasLayer(surface)) && SystemUiGlass.usesPanelRadius(surface)
+                    // Never publish a non-rectangular path outline while HWUI's native
+                    // rectangular blur/glass pass (BACKGROUND_MODE=1) is still active on
+                    // the surface; doing so degrades HyperOS 4 MiGlass to plain blur.
+                    val pathSafe = SystemUiNativePathGlass.hasLayer(surface) ||
+                        !SystemUiNativePathGlass.isRectangularNativeBlur(surface)
+                    val notificationSurface = host === surface && SystemUiGlass.isNotificationBackground(surface)
+                    val continuousClip = (host.clipToOutline || notificationSurface) &&
+                        config.systemUiShadeContinuousCorners && pathSafe && SystemUiGlass.usesPanelRadius(surface)
                     val wideRadius = SystemUiControlGeometry.nativeCardRadius(surface)
                     val originalRadius = wideRadius ?: source.radius
                     if (originalRadius <= 0f) return

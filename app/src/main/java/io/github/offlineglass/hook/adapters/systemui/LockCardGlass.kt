@@ -2,7 +2,7 @@ package io.github.offlineglass.hook.adapters.systemui
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import io.github.offlineglass.hook.adapters.mi_home.DESKTOP_GLASMIO_OPTICS
+import io.github.offlineglass.hook.DESKTOP_GLASMIO_OPTICS
 import kotlin.math.ceil
 
 /** The desktop optics are a compile-time string. No launcher hooks or settings

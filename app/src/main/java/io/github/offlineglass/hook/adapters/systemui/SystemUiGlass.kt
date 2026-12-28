@@ -287,6 +287,8 @@ internal object SystemUiGlass {
             view.invalidate()
         }
     }
+    fun sliderContainer(view: View): View? = sliderCornerContainers[view]?.get()
+
     fun bindSliderContainer(track: View, container: ViewGroup) {
         if (track.parent !== container) return
         val previous = sliderCornerContainers[track]?.get()
@@ -638,6 +640,7 @@ internal object SystemUiGlass {
 
         XposedBridge.hookMethod(draw, object : XC_MethodHook() {
             private val nativeClips = java.util.IdentityHashMap<MethodHookParam, Int>()
+            private val pureCornerClips = java.util.IdentityHashMap<MethodHookParam, Int>()
 
             override fun beforeHookedMethod(p: MethodHookParam) {
                 val view = p.thisObject as? View ?: return
@@ -650,6 +653,23 @@ internal object SystemUiGlass {
                 val headsUp = modeFor(view, plate) == SystemUiScope.Mode.OVERLAY && SystemUiHeadsUp.ownsBackground(view)
                 if (!plate.ready() && !plate.secondaryReplaced) {
                     if (!plate.nativeBase) plate.restore()
+                    val settings = config
+                    if (settings != null && settings.systemUiGlasmioCurve && usesPanelRadius(view)) {
+                        val bounds = geometry.read(view)
+                        val launch = geometry.launchRadii(view)
+                        val outline = plate.notificationOutline
+                        val height = SystemUiGeometry.materialHeight(bounds.height, outline?.height ?: -1, launch != null)
+                        val top = launch?.get(0) ?: notificationTopRadius(view, outline)
+                        val bottom = launch?.get(4) ?: top
+                        if (bounds.width > 0 && height > 0 && (top > 0f || bottom > 0f)) {
+                            val save = canvas.save()
+                            canvas.translate(bounds.left.toFloat(), 0f)
+                            canvas.clipPath(plate.material.outline(bounds.width.toFloat(), height.toFloat(), top,
+                                GLASMIO_CURVE, bottom))
+                            canvas.translate(-bounds.left.toFloat(), 0f)
+                            pureCornerClips[p] = save
+                        }
+                    }
                     return
                 }
                 try {
@@ -661,6 +681,10 @@ internal object SystemUiGlass {
 
             override fun afterHookedMethod(p: MethodHookParam) {
                 val view = p.thisObject as View
+                pureCornerClips.remove(p)?.let { save ->
+                    (p.args[0] as Canvas).restoreToCount(save)
+                    return
+                }
                 nativeClips.remove(p)?.let { save ->
                     val canvas = p.args[0] as Canvas
                     try {
@@ -953,13 +977,9 @@ internal object SystemUiGlass {
         SystemUiMediaCardArtwork.install(loader, handles)
         val panelColors = lazy(LazyThreadSafetyMode.NONE) { SystemUiPanelPalette.read(loader) }
         SystemUiControlGeometry.install(loader, handles)
-        SystemUiControlArrangement.install(loader, handles, panelColors)
+        // MyHyperOS: keep native Control Center & Fusion Device Center layout/spacing untouched.
         SystemUiButtonColors.install(loader, handles)
         SystemUiMotion.installPlugin(loader, handles)
-        SystemUiFusionLayout.install(loader, handles)
-        // runCatching { SystemUiFusionNavigation.install(loader) }
-            // .onFailure { diagnostic("fusion navigation contract: ${it.message}") }
-        // SystemUiFusionCardMotion.installControlCenter(loader, handles)
         SystemUiSampling.install(loader, handles)
         SystemUiPanels.install(loader, handles, panelColors)
         notificationColors = panelColors.value.current()
@@ -1606,6 +1626,15 @@ internal object SystemUiGlass {
             native.getOutline(view, value)
             if (!value.isEmpty && (value.radius > 0f || value.radius == 0f && native !== ViewOutlineProvider.BACKGROUND)) return value.radius
         }
+        sliderCornerContainers[view]?.get()?.takeIf { view.parent === it }?.let { container ->
+            val provider = container.outlineProvider
+            if (provider != null) {
+                val value = plates[view]?.nativeOutline ?: Outline()
+                value.setEmpty()
+                provider.getOutline(container, value)
+                if (!value.isEmpty && value.radius > 0f) return value.radius
+            }
+        }
         val resources = view.resources
         val notification = view.context.packageName == PACKAGE &&
             resources.getIdentifier("control_center_universal_corner_radius", "dimen", "miui.systemui.plugin") == 0
@@ -1683,10 +1712,14 @@ internal object SystemUiGlass {
             }
             if (nativeCurve(v, mode, island)) {
                 if (nativeRadiusOnly || config?.systemUiGlasmioCurve == true) {
-                    // Do not combine the vendor smooth flag and a custom atlas.
-                    sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
-                    SystemUiNativeCorners.clear(v)
-                    SystemUiNativePathGlass.update(v)
+                    // Use Xiaomi's native PATH_MODE MiDrawGlassPath when MiGlass is active.
+                    // Fall back to native smooth corners for non-MiGlass blur surfaces.
+                    if (SystemUiNativePathGlass.update(v)) {
+                        sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
+                        SystemUiNativeCorners.clear(v)
+                    } else {
+                        SystemUiNativeCorners.update(v)
+                    }
                     return
                 }
                 // The liquid lens already renders its own continuous contour. A second

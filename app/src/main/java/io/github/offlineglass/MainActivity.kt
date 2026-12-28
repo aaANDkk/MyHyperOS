@@ -68,7 +68,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (BuildConfig.DEBUG) diagnosticActivity = java.lang.ref.WeakReference(this)
-        io.github.offlineglass.hook.adapters.mi_home.HomeRootController.synchronize(this)
         if (::settingsState.isInitialized) refresh(refreshInstalledPackages = true)
     }
 
@@ -85,9 +84,8 @@ class MainActivity : ComponentActivity() {
         setOutlineEnabled = { LocalSettings.setOutlineEnabled(this, it); refresh() },
         setAppEnabled = { packageName, enabled ->
             LocalSettings.setAppEnabled(this, packageName, enabled)
-            if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeRootController.synchronize(this)
             refresh()
-            if (packageName != "com.miui.home") stopTargetAfterSwitch(packageName)
+            stopTargetAfterSwitch(packageName)
         },
         setMiMarketTabEnabled = { key, enabled ->
             LocalSettings.setMiMarketTabEnabled(this, key, enabled)
@@ -108,7 +106,6 @@ class MainActivity : ComponentActivity() {
         },
         setAppConfig = { packageName, config ->
             LocalSettings.setAppConfig(this, packageName, config)
-            if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeRootController.synchronize(this)
             refresh()
         },
         restoreAssistant = { LocalSettings.restoreAssistant(this); refresh() },
@@ -140,12 +137,10 @@ class MainActivity : ComponentActivity() {
         },
         setHomeDockMargin = { value ->
             LocalSettings.setHomeDockGeometry(this, margin = value)
-            io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.publish(this)
             refresh()
         },
         setHomeDockHeight = { value ->
             LocalSettings.setHomeDockGeometry(this, height = value)
-            io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.publish(this)
             refresh()
         },
         setHomeWidgetTransparency = { percent ->
@@ -156,7 +151,7 @@ class MainActivity : ComponentActivity() {
             LocalSettings.setHomeGlassOptics(this, blurRadius = value)
             refresh()
         },
-        clearAppConfig = { packageName -> LocalSettings.clearAppConfig(this, packageName); if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeRootController.synchronize(this); refresh() },
+        clearAppConfig = { packageName -> LocalSettings.clearAppConfig(this, packageName); refresh() },
         applyChanges = {
             LocalSettings.applyChanges(this)
             refresh()
@@ -185,10 +180,6 @@ class MainActivity : ComponentActivity() {
     private fun stopTargetAfterSwitch(packageName: String) {
         if (packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE) return
         if (io.github.offlineglass.targets.AppCatalog.forPackage(packageName) == null) return
-        if (packageName == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE) {
-            io.github.offlineglass.ui.requestAssistantReload(this)
-            return
-        }
         sendBroadcast(
             android.content.Intent(AppMasterSwitchReceiver.ACTION_DISABLE_APP)
                 .setPackage(packageName)

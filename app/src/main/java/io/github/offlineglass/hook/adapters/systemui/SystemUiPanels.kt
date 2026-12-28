@@ -54,8 +54,9 @@ internal object SystemUiPanels {
         id(root, "volume_column_icon")?.takeIf { it is ImageView && it.parent === root }
             ?.let(SystemUiControlBlend::preserveIndicator)
         val scope = SystemUiWindowBlur.scope(root)
-        val grouped = embedded == true || scope == SystemUiScope.Mode.SHADE ||
-            SystemUiMaterial.livePopup && (embedded == false || scope == SystemUiScope.Mode.POPUP)
+        val grouped = SystemUiGlass.config?.usesShadeLiquidGlass == true &&
+            (embedded == true || scope == SystemUiScope.Mode.SHADE ||
+                SystemUiMaterial.livePopup && (embedded == false || scope == SystemUiScope.Mode.POPUP))
         if (grouped) {
             if (scope == SystemUiScope.Mode.POPUP) bindFade(root)
             SystemUiVolumeContour.bind(root, view, root, view)

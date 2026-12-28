@@ -1,7 +1,5 @@
 package io.github.offlineglass.ui
 
-import androidx.compose.ui.unit.dp
-
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +9,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import io.github.offlineglass.config.ManagerSettings
 import io.github.offlineglass.targets.TargetSpec
 import java.util.concurrent.atomic.AtomicBoolean
@@ -54,8 +53,6 @@ private val securityRestartPending = AtomicBoolean()
 private fun restartHyperOsApp(context: Context, target: TargetSpec) {
     when (target.packageName) {
         "com.android.systemui" -> requestSystemUiRestart(context)
-        "com.miui.home" -> requestHomeRestart(context)
-        "com.miui.personalassistant" -> requestAssistantReload(context)
         "com.miui.securitycenter" -> {
             if (!securityRestartPending.compareAndSet(false, true)) return
             val app = context.applicationContext
@@ -65,7 +62,7 @@ private fun restartHyperOsApp(context: Context, target: TargetSpec) {
                     securityRestartPending.set(false)
                     Toast.makeText(app, result, Toast.LENGTH_SHORT).show()
                 }
-            }, "LiquidTab-SecurityReload").start()
+            }, "MyHyperOS-SecurityReload").start()
         }
     }
 }

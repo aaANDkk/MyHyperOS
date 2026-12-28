@@ -95,6 +95,9 @@ internal object SystemUiSecondaryRadius {
                         }
                     }
                     if (!SystemUiGlass.isPlate(surface) || surface.width <= 0 || surface.height <= 0) return
+                    // Leave the native from-radius untouched when corner scale is 100%,
+                    // preventing any radius jump on long-press enter/exit transitions.
+                    if (SystemUiGlass.radiusScale(surface) == 1f) return
                     val radius = SystemUiMaterial.fittedRadius(surface.width.toFloat(), surface.height.toFloat(),
                         SystemUiGlass.radius(surface))
                     if (radius.isFinite()) {

@@ -1,7 +1,7 @@
 package io.github.offlineglass.hook.adapters.systemui
 
 import android.graphics.Path
-import io.github.offlineglass.hook.adapters.mi_home.DesktopGlasmioCorner
+import io.github.offlineglass.hook.DesktopGlasmioCorner
 
 /** Shared by panel clips, MiDrawGlassPath, shadows and the layout editors. */
 internal object SystemUiGlasmioCurve {

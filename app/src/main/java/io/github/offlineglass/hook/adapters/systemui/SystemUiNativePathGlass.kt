@@ -132,6 +132,11 @@ internal object SystemUiNativePathGlass {
 
     fun hasLayer(view: View) = layers.containsKey(view)
     fun hasToken(view: View) = tokens.containsKey(view)
+    fun isRectangularNativeBlur(view: View): Boolean {
+        val api = contract ?: return false
+        if (layers.containsKey(view)) return false
+        return runCatching { (api.getMode.invoke(view) as? Int) == BACKGROUND_MODE }.getOrDefault(false)
+    }
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
 
@@ -151,10 +156,28 @@ internal object SystemUiNativePathGlass {
         }
         outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
-        val nativeRadius = outline.radius
+        var nativeRadius = outline.radius
         val launch = SystemUiGlass.launchShape(view)
-        val rectangular = outline.getRect(rect)
-        if (launch != null) rect.set(launch.left, 0, launch.left + launch.width, launch.height)
+        var rectangular = outline.getRect(rect)
+        if (launch != null) {
+            rect.set(launch.left, 0, launch.left + launch.width, launch.height)
+        } else if ((!rectangular || rect.isEmpty || !nativeRadius.isFinite() || nativeRadius <= 0f) &&
+            view.width > 0 && view.height > 0) {
+            // Control Center sliders keep their rounded outline on toggle_slider_inner
+            // while progress_bg owns the native MiGlass material pass.
+            val container = SystemUiGlass.sliderContainer(view)
+                ?: SystemUiGlass.sliderCompanion(view)?.let(SystemUiGlass::sliderContainer)
+            if (container != null && view.parent === container) {
+                outline.setEmpty()
+                container.outlineProvider?.getOutline(container, outline)
+                val containerRadius = outline.radius
+                if (containerRadius.isFinite() && containerRadius > 0f) {
+                    rect.set(0, 0, view.width, view.height)
+                    nativeRadius = containerRadius
+                    rectangular = true
+                }
+            }
+        }
         if ((!rectangular && launch == null) || rect.isEmpty || !nativeRadius.isFinite() ||
             (nativeRadius <= 0f && launch == null && existing == null && !SystemUiControlGeometry.hasFusionRadius(view)) ||
             rect.width() > ATLAS_LIMIT || rect.height() > ATLAS_LIMIT) {
@@ -180,6 +203,7 @@ internal object SystemUiNativePathGlass {
                 layers[view] = layer
                 layer.host.get()?.let { owners[it] = layer }
                 view.invalidateOutline()
+                SystemUiGlass.sliderContainer(view)?.invalidateOutline()
             }
             if (mode == BACKGROUND_MODE) {
                 setMode(api, view, 0)

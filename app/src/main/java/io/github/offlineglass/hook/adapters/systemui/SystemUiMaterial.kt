@@ -6,7 +6,7 @@ import android.view.SurfaceControl
 import android.view.View
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.config.LockScreenMaterial
-import io.github.offlineglass.hook.adapters.mi_home.DESKTOP_GLASMIO_OPTICS
+import io.github.offlineglass.hook.DESKTOP_GLASMIO_OPTICS
 import io.github.offlineglass.hook.setBottomBarSquircle
 import io.github.offlineglass.rendering.FlowingLiquid
 import io.github.offlineglass.rendering.LiquidMotion

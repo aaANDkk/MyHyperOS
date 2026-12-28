@@ -2,13 +2,10 @@ package io.github.offlineglass.ui
 
 import kotlin.math.roundToInt
 
-import io.github.offlineglass.hook.adapters.mi_home.HomeMenuBlurControl
 import io.github.offlineglass.hook.adapters.securitycenter.SECURITY_KEY
 import io.github.offlineglass.hook.adapters.securitycenter.SIDEBAR_TITLE
 import io.github.offlineglass.config.SidebarMode
 import io.github.offlineglass.config.SidebarGlassSettings
-import io.github.offlineglass.hook.adapters.personalassistant.ASSISTANT_TARGET_KEY
-import io.github.offlineglass.hook.adapters.personalassistant.ASSISTANT_TARGET_SUMMARY
 import io.github.offlineglass.ui.ManagerFeedbackMaterialSwitch as Switch
 
 import androidx.activity.compose.BackHandler
@@ -163,10 +160,8 @@ fun MaterialManager(
                     title = when {
                         page == ManagerPage.HOME && homeSubpage != ManagerHomeSubpage.NONE -> homeSubpage.title
                         page == ManagerPage.APPS && editingStack -> "叠放组件"
-                        page == ManagerPage.APPS && detailRoute == "mi_home/shortcut-menu" -> "长按菜单"
                         page == ManagerPage.APPS && entryTargetKey in setOf(DouyinTopChannels.SETTINGS_ROUTE, TikTokTopChannels.ROUTE) -> "选择常驻顶栏页面"
-                        page == ManagerPage.APPS -> HomeParameterSection.forRoute(detailRoute)?.title
-                            ?: SystemUiSection.forRoute(detailRoute)?.title
+                        page == ManagerPage.APPS -> SystemUiSection.forRoute(detailRoute)?.title
                             ?: entryTarget?.displayName ?: page.title
                         else -> page.title
                     },
@@ -189,15 +184,8 @@ fun MaterialManager(
                                 entryTargetKey = entryTargetKey?.let { "$it/material" }
                             } else if (detailRoute == SystemUiSection.SHADE_MATERIAL.route && entryTarget != null) {
                                 RestoreShadeMaterialAction(entryTarget.packageName, settings, actions)
-                            } else if (detailRoute == ASSISTANT_TARGET_KEY) {
-                                RestoreParametersButton(actions.restoreAssistant)
                             } else if (detailRoute == SECURITY_KEY) {
                                 if (settings.sidebarSelection == SidebarMode.LEGACY) RestoreParametersButton(actions.restoreSidebar)
-                            } else if (entryTarget != null && (detailRoute == HomeParameterSection.MATERIAL.route ||
-                                detailRoute == "mi_home/shortcut-menu")) {
-                                RestoreDesktopParameters(entryTarget.packageName, detailRoute == "mi_home/shortcut-menu", settings, actions)
-                            } else if (detailRoute == HomeParameterSection.DOCK.route) {
-                                RestoreDockAction(settings, actions)
                             } else if (detailRoute != SystemUiSection.LOCK_MATERIAL.route) {
                                 if (entryTarget != null && detailRoute == entryTarget.key)
                                     DefaultOrderButton(entryTarget, settings, actions)
@@ -518,12 +506,9 @@ private fun MaterialApps(
                 }
             } else {
                 val target = AppCatalog.uiTargets.firstOrNull { it.key == key.substringBefore('/') }
-                val homeSection = HomeParameterSection.forRoute(key)
                 if (target != null) {
                     if (key == DouyinTopChannels.SETTINGS_ROUTE) MaterialDouyinTopChannels(target, settings, padding, actions)
                     else if (key == TikTokTopChannels.ROUTE) MaterialTikTokTopChannels(target, settings, padding, actions)
-                    else if (key == "mi_home/shortcut-menu") MaterialHomeMenuSettings(target, settings, padding, actions)
-                    else if (homeSection != null) MaterialHomeParameters(homeSection, target, settings, padding, actions)
                     else if (key == SECURITY_KEY) LazyColumn(
                         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp,
@@ -535,25 +520,7 @@ private fun MaterialApps(
                             Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
                                 MaterialSwitchRow(
                                     title = "侧边栏 Glasmio 连续圆角",
-                                    summary = "为手机管家 / 安全助手的小窗侧边栏应用 Glasmio 连续曲率圆角，完全保留小米原生毛玻璃材质。",
-                                    checked = settings.appEnabled[target.packageName] != false,
-                                    onChecked = { actions.setAppEnabled(target.packageName, it) },
-                                )
-                            }
-                        }
-                    }
-                    else if (key == ASSISTANT_TARGET_KEY) LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 16.dp, end = 16.dp,
-                            top = padding.calculateTopPadding() + 12.dp,
-                            bottom = padding.calculateBottomPadding() + 16.dp,
-                        ),
-                    ) {
-                        item {
-                            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                MaterialSwitchRow(
-                                    title = "负一屏小组件 Glasmio 连续圆角",
-                                    summary = "为智能助理负一屏小组件应用 Glasmio 连续曲率圆角，圆角大小跟随「桌面 → 文件夹与小组件」，保留系统原生材质与模糊。",
+                                    summary = "为手机管家 / 安全助手的小窗侧边栏应用 Glasmio 连续曲率圆角，完整保留小米原生液态玻璃材质。",
                                     checked = settings.appEnabled[target.packageName] != false,
                                     onChecked = { actions.setAppEnabled(target.packageName, it) },
                                 )
@@ -637,7 +604,6 @@ private fun MaterialAppList(
                                 when (target.key) {
                                     HyperOsApps.route -> "打开 HyperOS 设置"
                                     SECURITY_KEY -> "打开手机管家设置"
-                                    ASSISTANT_TARGET_KEY -> "打开智能助理设置"
                                     "systemui" -> "打开系统界面设置"
                                     else -> "打开底栏入口设置"
                                 },
@@ -969,63 +935,6 @@ private fun MaterialSystemUiSettings(
 }
 
 @Composable
-private fun MaterialHomeParameters(
-    section: HomeParameterSection,
-    target: TargetSpec,
-    settings: ManagerSettings,
-    padding: PaddingValues,
-    actions: UiActions,
-) {
-    val config = settings.appConfigs[target.packageName] ?: settings.glass
-    if (section == HomeParameterSection.DOCK) {
-        HomeDockEditor(config, padding, actions, miuix = false)
-        return
-    }
-    val description = if (section == HomeParameterSection.MATERIAL && config.homeLiquidGlassEnabled)
-        HOME_MATERIAL_DESCRIPTION
-    else if (section == HomeParameterSection.MATERIAL && !config.homeLiquidGlassEnabled)
-        "按系统原有模糊强度的百分比调整。100% 保留原生效果。" else section.description
-    LazyColumn(
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp,
-            top = padding.calculateTopPadding() + 12.dp,
-            bottom = padding.calculateBottomPadding() + 16.dp,
-        ),
-    ) {
-        item {
-            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp)) {
-                    when (section) {
-                        HomeParameterSection.DOCK -> Unit
-                        HomeParameterSection.FOLDERS_AND_WIDGETS -> {
-                            MaterialEffectSlider("大文件夹和小组件圆角大小", config.homeLargeFolderRadiusPercent, 0f..200f, valueSuffix = "%") {
-                                actions.setAppConfig(target.packageName, config.copy(homeLargeFolderRadiusPercent = it))
-                            }
-                            if (!config.homeLiquidGlassEnabled) MaterialEffectSlider(
-                                "负一屏小组件底色透明度",
-                                100f - config.homeWidgetTintStrength, 0f..100f, valueSuffix = "%",
-                                onChange = actions.setHomeWidgetTransparency,
-                            )
-                        }
-                        HomeParameterSection.MATERIAL -> if (!config.homeLiquidGlassEnabled) {
-                            HomeNativeParameters(config, actions, miuix = false)
-                        } else {
-                            MaterialEffectSlider("小组件透明度", (100f - config.homeWidgetTintStrength).coerceIn(60f, 100f), 60f..100f, valueSuffix = "%", onChange = actions.setHomeWidgetTransparency)
-                            MaterialEffectSlider("模糊半径", config.homeGlassBlurRadius, 0f..16f, detents = listOf(SliderDetent(0f, "0")), onChange = actions.setHomeGlassBlur)
-                            MaterialEffectSlider("折射强度", config.homeGlassRefractionPercent, 0f..GlassConfig.MAX_HOME_GLASS_REFRACTION_PERCENT, detents = listOf(SliderDetent(350f, "350%")), valueSuffix = "%") {
-                                actions.setAppConfig(target.packageName, config.copy(homeGlassRefractionPercent = it))
-                            }
-                        }
-                    }
-                    description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MaterialAppOverride(target: TargetSpec, settings: ManagerSettings, padding: PaddingValues, actions: UiActions,
     onNavigate: (String) -> Unit) {
     val context = LocalContext.current
@@ -1078,43 +987,6 @@ private fun MaterialAppOverride(target: TargetSpec, settings: ManagerSettings, p
                     }
                 }
             }
-        }
-        if (target.key == "mi_home") {
-            item(key = HomeParameterSection.DOCK.route) {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ListItem(
-                            headlineContent = { Text(HomeParameterSection.DOCK.title) },
-                            supportingContent = { Text("调节 Dock 连续圆角大小、高度与边距（保留原生材质）") },
-                            trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-                            modifier = Modifier.weight(1f).clickable { onNavigate(HomeParameterSection.DOCK.route) },
-                        )
-                        Switch(
-                            checked = config.homeDockEnabled,
-                            onCheckedChange = {
-                                actions.setAppConfig(target.packageName, config.copy(homeDockEnabled = it))
-                            },
-                        )
-                        Spacer(Modifier.width(16.dp))
-                    }
-                }
-            }
-            item(key = HomeParameterSection.FOLDERS_AND_WIDGETS.route) {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.padding(16.dp)) {
-                        MaterialEffectSlider(
-                            "大文件夹和小组件圆角大小",
-                            config.homeLargeFolderRadiusPercent,
-                            0f..200f,
-                            detents = listOf(SliderDetent(100f, "100%")),
-                            valueSuffix = "%",
-                        ) {
-                            actions.setAppConfig(target.packageName, config.copy(homeLargeFolderRadiusPercent = it))
-                        }
-                    }
-                }
-            }
-            return@LazyColumn
         }
         if (target.key == "apple_music" || target.key == "apple_classical") {
             item {
@@ -1668,25 +1540,4 @@ private fun MaterialGlasmioSliders(settings: ManagerSettings, actions: UiActions
             )
         }
     }
-}
-
-@Composable
-private fun MaterialHomeMenuSettings(target: TargetSpec, settings: ManagerSettings, padding: PaddingValues, actions: UiActions) {
-    val config = settings.appConfigs[target.packageName] ?: settings.glass
-    LazyColumn(
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 12.dp), verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp)) { item { Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) { Column(Modifier.padding(16.dp)) {
-        MaterialEffectSlider(
-            title = "二级菜单模糊半径\n低值精细调节 · 默认 1.8 dp",
-            value = HomeMenuBlurControl.progressFromRadius(config.homeShortcutGlassBlurRadius), detents = listOf(SliderDetent(HomeMenuBlurControl.progressFromRadius(1.8f), "1.8 dp")),
-            range = 0f..1f,
-            valueFormatter = HomeMenuBlurControl::label,
-        ) { progress ->
-            actions.setAppConfig(target.packageName, config.copy(
-                homeShortcutGlassBlurRadius = HomeMenuBlurControl.radiusFromProgress(progress)))
-        }
-        MaterialEffectSlider("桌面背景动画模糊半径\n默认 10 dp", config.homeShortcutBlurRadius, 0f..100f, "${config.homeShortcutBlurRadius.toInt()} dp", detents = listOf(SliderDetent(10f, "10 dp")), valueSuffix = " dp") { actions.setAppConfig(target.packageName, config.copy(homeShortcutBlurRadius = it)) }
-        MaterialEffectSlider("菜单底色透明度\n跟随深浅色模式 · 100% 为完全透明", 100f - config.homeMenuTintOpacity, 0f..100f, "${(100f - config.homeMenuTintOpacity).toInt()}%", detents = listOf(SliderDetent(50f, "50%")), valueSuffix = "%") { actions.setAppConfig(target.packageName, config.copy(homeMenuTintOpacity = 100f - it)) }
-        MaterialEffectSlider("桌面背景压暗程度", config.homeMenuDimAmount, 0f..100f, "${config.homeMenuDimAmount.toInt()}%", detents = listOf(SliderDetent(50f, "50%")), valueSuffix = "%") { actions.setAppConfig(target.packageName, config.copy(homeMenuDimAmount = it)) }
-    } } } }
 }

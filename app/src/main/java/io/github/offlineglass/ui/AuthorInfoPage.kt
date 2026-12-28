@@ -43,7 +43,7 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
         InfoLinkCard(
             miuix,
             "MyHyperOS · GitHub",
-            "基于 LiquidTab v3.0.2 精简提取的纯 Glasmio 连续圆角分支（仅保留 HyperOS 系统界面、桌面、智能助理与手机管家圆角，去除液态玻璃与模糊材质）。",
+            "基于 LiquidTab v3.0.2 精简提取的纯 Glasmio 连续圆角分支（仅保留 HyperOS 系统界面与手机管家侧边栏圆角，完整保留原生材质）。",
             { uriHandler.openUri(MYHYPEROS_GITHUB_URL) },
         )
     }

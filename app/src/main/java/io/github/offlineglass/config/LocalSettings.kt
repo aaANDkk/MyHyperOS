@@ -168,10 +168,6 @@ object LocalSettings {
             val independentMaterial = GlassMaterialMode.usesIndependentSettings(target.packageName)
             target.packageName to value.copy(
                 enabled = enabled,
-                assistantBackdropBlurPercent = if (target.packageName == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE)
-                    p.assistantBackdropBlurPercent() else value.assistantBackdropBlurPercent,
-                assistantWidgetTintPercent = if (target.packageName == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE)
-                    p.assistantWidgetTintPercent() else value.assistantWidgetTintPercent,
                 sidebarGlasmio = target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE &&
                     p.getBoolean(SidebarGlassSettings.GLASMIO, false),
                 sidebarGlassBlurDp = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
@@ -291,11 +287,7 @@ object LocalSettings {
                     sidebarGlassRefractionRangeDp = sidebarGlassRefractionRange(p),
                     sidebarGlassRefractionStrengthPercent = sidebarGlassRefractionStrength(p, desktop.homeGlassRefractionPercent))
         }
-        return if (canonicalPackage == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE) {
-            resolved.copy(assistantBackdropBlurPercent = p.assistantBackdropBlurPercent(),
-                assistantDesktopScalePercent = p.assistantDesktopScalePercent(), assistantWidgetTintPercent = p.assistantWidgetTintPercent())
-                .withDesktopWidgetAppearance(configFor(context, DESKTOP_WIDGET_SETTINGS_PACKAGE))
-        } else resolved
+        return resolved
     }
 
     fun setUiMode(context: Context, value: UiMode) = edit(context) { putString("ui_mode", value.value) }
@@ -486,12 +478,7 @@ object LocalSettings {
         putInt(ASSISTANT_DESKTOP_SCALE_PREFERENCE, percent.coerceIn(0, 100))
     }
 
-    fun assistantDesktopScaleForLauncher(context: Context): Int {
-        val p = prefs(context)
-        val target = io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE
-        return if (AppCatalog.forPackage(target) != null && p.getBoolean("app_$target", true))
-            p.assistantDesktopScalePercent() else 100
-    }
+    fun assistantDesktopScaleForLauncher(context: Context): Int = 100
 
     fun setAssistantWidgetTint(context: Context, percent: Int) = edit(context) {
         putInt(ASSISTANT_WIDGET_TINT_PREFERENCE, percent.coerceIn(0, 100))
@@ -930,13 +917,6 @@ object LocalSettings {
             }
 
     fun publishConfig(context: Context, packageName: String) {
-        if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.publish(context)
-        if (packageName == "com.android.systemui" && io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI) {
-            val snapshot = configSnapshot(context, packageName)
-            for (owner in listOf("com.milink.service", "com.xiaomi.smarthome")) {
-                context.sendBroadcast(Intent(ConfigContract.ACTION_CONFIG_RESPONSE).setPackage(owner).putExtras(snapshot))
-            }
-        }
         val spec = AppCatalog.forPackage(packageName) ?: return
         val targets = buildList {
             add(spec.packageName)

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: false
         default: ""
 
@@ -34,33 +34,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Prepare Android SDK & NDK
+      - name: Prepare Android SDK
         shell: bash
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-
-          # Find an installed NDK with aarch64-linux-android35-clang++, or install NDK 28
-          NDK_PATH=""
-          if [ -d "$SDK_ROOT/ndk" ]; then
-            for cand in $(ls -1 "$SDK_ROOT/ndk" | sort -Vr); do
-              if [ -x "$SDK_ROOT/ndk/$cand/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++" ]; then
-                NDK_PATH="$SDK_ROOT/ndk/$cand"
-                break
-              fi
-            done
-          fi
-          if [ -z "$NDK_PATH" ]; then
-            "$SDKMANAGER" --install "ndk;28.2.13676358"
-            NDK_PATH="$SDK_ROOT/ndk/28.2.13676358"
-          fi
-          echo "Using NDK: $NDK_PATH"
-          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
 
       - name: Decode optional release keystore
         shell: bash
@@ -121,8 +103,11 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (`v3.0.2`, GPL-3.0) 精简提取的纯 **Glasmio 连续曲率圆角** LSPosed 模块：
 
-            - 仅保留 **系统界面** (`com.android.systemui`)、**系统桌面** (`com.miui.home`)、**智能助理** (`com.miui.personalassistant`) 与 **手机管家** (`com.miui.securitycenter`) 圆角开关与调节
-            - 完整保留小米 HyperOS 系统原生材质，移除所有第三方应用适配、液态玻璃折射与自定义模糊
-            - 保留原作者 **bigdictator** 信息与全部上游开源项目致谢
+            - 仅保留 **系统界面** (`com.android.systemui`) 与 **手机管家侧边栏** (`com.miui.securitycenter`) 的 Glasmio 连续圆角，移除安卓系统、系统桌面与智能助理 Hook
+            - 使用 HyperOS 4 原生 `MiDrawGlassPath` 路径玻璃通道渲染连续圆角，修复控制中心滑块、侧边音量条及手机管家侧边栏退化为普通模糊的问题
+            - 修复融合设备中心设备间距异常拉大问题
+            - 修复长按控制中心音量条进入/退出二级面板时圆角跳变问题
+            - 新增悬浮通知（Heads-Up）Glasmio 连续圆角优化
+            - 完整保留原作者 **bigdictator** 信息与上游开源致谢
           files: ${{ steps.apk.outputs.apk_path }}
           make_latest: true

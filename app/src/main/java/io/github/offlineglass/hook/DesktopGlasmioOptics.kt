@@ -1,14 +1,9 @@
-package io.github.offlineglass.hook.adapters.mi_home
+package io.github.offlineglass.hook
 
 /**
- * Glasmio 0.1.6 regular glass with caller-provided appearance and diffusion.
- * Shared by the desktop Impeller filter and the assistant widget RuntimeShader.
- * Distances are signed dp, negative inside. Each backend supplies its own
- * contour, premultiplied backdrop samples and final silhouette coverage.
+ * Glasmio 0.1.6 regular G2 SDF helpers retained for SystemUI shader compilation.
  */
 internal const val DESKTOP_GLASMIO_OPTICS = """
-// Glasmio GlassSdf regular rounded field. xy = outward normal, z = signed
-// pixel distance. The shape does not depend on the selected optical recipe.
 float3 desktopG2(float2 point, float2 halfSize, float2 radii, float strength) {
     float2 gap = halfSize - abs(point);
     float2 signs = float2(point.x < 0.0 ? -1.0 : 1.0, point.y < 0.0 ? -1.0 : 1.0);
@@ -43,7 +38,6 @@ float3 desktopG2(float2 point, float2 halfSize, float2 radii, float strength) {
     float raw = d + 1.0 - 1.0 / (1.0 - poly * clamp(d,0.0,1.0));
     float alternate = 1.0 + (length(max(1.0 - xy,0.0)) - 1.0) / reach;
     float weight = clamp((z.y > z.x ? 1.0 : -1.0) * (t - 1.0) + 0.5, 0.0, 1.0);
-    // Finish a truncated shoulder tangentially at the symmetry axis.
     float2 endWeight = smoothstep(float2(0.0), float2(1.0),
         1.0 - (span - xy) / max(reach - span, 0.000001));
     float2 tangent = mix(curvature, float2(1.0), endWeight);
@@ -79,10 +73,6 @@ float glasmioOuterWeight(float sd) {
     return 0.6 * clamp(sd + 1.0, 0.0, 1.0);
 }
 
-// Only the independent SystemUI lock card uses this local brightness helper.
-// Sum premultiplied probes first, so transparent texels carry no weight.
-// A runtime effect has no previous frame: interpolate the two recipes within
-// the dead band instead of toggling a theme bit or reading back the GPU.
 float glasmioAdaptiveDark(float4 probes) {
     if (probes.a <= 0.00001) return 0.5;
     float luma = dot(probes.rgb, float3(0.2126, 0.7152, 0.0722)) / probes.a;
@@ -115,9 +105,6 @@ float3 glasmioFace(float3 color, float sizeDp, float darkWeight, float diffusion
     return mix(day, night, darkWeight);
 }
 
-// Integral of three unit box filters along the screen-space normal.
-// The engine can stencil away everything past sd=0. Place the footprint
-// inside that clip, so the stencil cannot cut a half-covered rim in two.
 float desktopCoverage(float sd, float pixel) {
     float x = -sd / max(pixel, 0.0001) - 1.0;
     float tail = max(1.5 - abs(x), 0.0);
@@ -126,8 +113,6 @@ float desktopCoverage(float sd, float pixel) {
     return 0.5 + x * (0.75 - x * x / 3.0);
 }
 
-// x is the complete lens coverage, y the fraction of that coverage
-// belonging to the stroke. Both edges move together at subpixel scales.
 float2 desktopInk(float sd, float pixel, float width) {
     if (sd <= -width - 2.5 * pixel) return float2(1.0, 0.0);
     float cover = desktopCoverage(sd, pixel);
@@ -143,62 +128,6 @@ float3 glasmioRim(float3 color, float strip, float normalX, float darkWeight) {
     float bias = key / (1.5 - 0.5 * key) + fill / (1.5 - 0.5 * fill);
     float3 lit = color * (1.0 - 0.3 * bias * (3.0 - 2.0 * color));
     lit = mix(lit, float3(1.0), (1.0 - normalX * normalX) * 0.45);
-    // Integrate after the nonlinear lighting calculation so fractional
-    // coverage changes only the amount of ink, not the light response.
     return mix(color, lit, strip);
 }
 """
-
-/* Disabled desktop fog. Previously compiled into Home and the assistant widget. The other Glasmio
-// consumers (including lock cards) do not use the desktop fill slider.
-internal const val DESKTOP_GLASMIO_FOG = """
-// A launcher snapshot does not expose Glasmio's native mip atlas. Match
-// the variance of Compute13Tap on each output grid and interpolate the
-// adjacent levels. Keep the two original-coordinate probe offsets.
-// Per axis: 2*inner + 4*diagonal + 8*outer + 1/16 (bilinear downsample).
-float2 desktopFogSpread(float radiusPx, float preblurVariance) {
-    float packedRadius = 1.6 * radiusPx;
-    float lod = log2(packedRadius < 2.0 ? 1.0 + packedRadius * 0.5 : packedRadius);
-    float level = floor(lod);
-    float grid2 = exp2(2.0 * level) * (1.0 + 3.0 * (lod - level));
-    float variance = (grid2 - 1.0) * (1.001953125 * 4.0 / 3.0 + 1.0 / 6.0);
-    return float2(sqrt(max(0.0, variance - preblurVariance)), lod * 0.25);
-}
-
-// Symmetric quadrature on the two probes, with no screen-space noise.
-// Balance the tap directions to minimize covariance with the probe offset.
-// RuntimeShader has no constant array constructors. Write direct
-// symmetric pairs here; the Impeller compiler packs them into a table.
-float4 desktopFogSamples(float2 image, float2 spread) {
-    return desktopFogPair(image, float2(-0.36409422, -0.04760070) * spread.x + spread.y)
-         + desktopFogPair(image, float2(-0.04760070, 0.36409422) * spread.x + spread.y)
-         + desktopFogPair(image, float2(0.53922651, -0.37818490) * spread.x + spread.y)
-         + desktopFogPair(image, float2(-0.37818490, -0.53922651) * spread.x + spread.y)
-         + desktopFogPair(image, float2(0.19095272, -0.86390194) * spread.x + spread.y)
-         + desktopFogPair(image, float2(-0.86390194, -0.19095272) * spread.x + spread.y)
-         + desktopFogPair(image, float2(0.54865155, 0.94921097) * spread.x + spread.y)
-         + desktopFogPair(image, float2(0.94921097, -0.54865155) * spread.x + spread.y)
-         + desktopFogPair(image, float2(-1.25349104, -0.39473137) * spread.x - spread.y)
-         + desktopFogPair(image, float2(0.39473137, -1.25349104) * spread.x - spread.y)
-         + desktopFogPair(image, float2(1.41264543, -0.65910948) * spread.x - spread.y)
-         + desktopFogPair(image, float2(-0.65910948, -1.41264543) * spread.x - spread.y)
-         + desktopFogPair(image, float2(-0.71549717, 1.72778638) * spread.x - spread.y)
-         + desktopFogPair(image, float2(-1.72778638, -0.71549717) * spread.x - spread.y)
-         + desktopFogPair(image, float2(0.82303925, 2.26162561) * spread.x - spread.y)
-         + desktopFogPair(image, float2(2.26162561, -0.82303925) * spread.x - spread.y);
-}
-
-// Default regular navigation glass. LIGHTEN/DARKEN at 0.9, then a
-// 0.5 SRC_OVER fill. Premultiplied alpha matters on transparent captures.
-// Fade the complete fill so 0% is an exact bypass even in dark mode.
-float4 desktopFogBlend(float4 ray, float4 fill, float dark, float amount) {
-    float3 a = ray.rgb * fill.a;
-    float3 b = fill.rgb * ray.a;
-    float3 extrema = mix(max(a,b), min(a,b), dark);
-    float4 blend = ray + 0.9 * float4(fill.rgb * (1.0 - ray.a) + extrema - a,
-                                     fill.a * (1.0 - ray.a));
-    float4 normal = blend * (1.0 - 0.5 * fill.a) + 0.5 * fill;
-    return mix(ray, normal, amount);
-}
-"""
-*/

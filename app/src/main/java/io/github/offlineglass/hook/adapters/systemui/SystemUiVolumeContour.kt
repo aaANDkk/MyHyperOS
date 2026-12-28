@@ -169,7 +169,8 @@ internal object SystemUiVolumeContour {
     }
 
     private fun enabled(view: View) = SystemUiGlass.config?.let {
-        it.enabled && (SystemUiGlass.circular(view) || it.systemUiGlasmioCurve || it.usesShadeLiquidGlass && it.systemUiShadeContinuousCorners) &&
+        it.enabled && it.usesShadeLiquidGlass &&
+            (SystemUiGlass.circular(view) || it.systemUiGlasmioCurve || it.systemUiShadeContinuousCorners) &&
             SystemUiMaterial.liveBackdrop(SystemUiGlass.modeFor(view))
     } == true
 

@@ -6,12 +6,13 @@ import io.github.offlineglass.targets.AppCatalog
 import io.github.offlineglass.targets.TargetSpec
 import io.github.offlineglass.targets.XiaomiSystemTargets
 
-/** Exposes the four Xiaomi system targets directly at the top level of MyHyperOS. */
+/** Exposes SystemUI and SecurityCenter directly at the top level of MyHyperOS. */
 internal object HyperOsApps {
     const val route = "hyperos"
     private const val launcher = XiaomiSystemTargets.LAUNCHER_PACKAGE
     private val packages = listOf(
-        "com.android.systemui", launcher, "com.miui.personalassistant", "com.miui.securitycenter",
+        "com.android.systemui",
+        "com.miui.securitycenter",
     )
     private val entry = TargetSpec(route, route, "HyperOS", AdapterSource.DEDICATED)
     val members by lazy {

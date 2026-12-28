@@ -347,16 +347,7 @@ object HookConfigReader {
             darkBarHighlightStrength = global.darkBarHighlightStrength,
             highlightTransparency = global.highlightTransparency,
         ).normalized(canonicalPackage)
-        val value = if (canonicalPackage == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE) {
-            val desktop = DESKTOP_WIDGET_SETTINGS_PACKAGE
-            val defaults = global.materialDefaultsFor(desktop)
-            val home = if (p.getBoolean("appcfg_${desktop}_override", false)) {
-                readConfig(p, "appcfg_${desktop}_", defaults)
-            } else defaults
-            scoped.copy(assistantBackdropBlurPercent = p.assistantBackdropBlurPercent(),
-                assistantDesktopScalePercent = p.assistantDesktopScalePercent(), assistantWidgetTintPercent = p.assistantWidgetTintPercent())
-                .withDesktopWidgetAppearance(home.normalized(desktop))
-        } else scoped
+        val value = scoped
         if (commitStartup) {
             val accepted = acceptPushedConfig(packageName, value, revision = revision)
             startupPreferenceStatus = "accepted=$accepted revision=$revision enabled=${value.enabled} " +
