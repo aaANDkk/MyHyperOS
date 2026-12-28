@@ -103,12 +103,11 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.0 更新内容
-            - **新增「HyperOS 主题破解」**：统一开关位于「系统框架」页面，独立于所有圆角开关；覆盖系统框架 DRM、主题壁纸购买/大图标授权、智能助理付费小组件和系统桌面付费小组件（共 4 个作用域）
-            - **移除系统桌面圆角/玻璃 hook 及管理端桌面入口**：清理桌面 native 构建与全部桌面 Glasmio 适配，只保留主题破解中的桌面付费小组件 hook
-            - **修复超级岛音乐封面圆角**：超级岛收起态/展开态的音乐封面改用胶囊岛图片工厂与连续圆角裁剪；修复原构造方法 hook 未命中的问题
-            - **修复控制中心展开媒体大卡封面圆角**：补齐 MiPlay 详情头部 `cover/coverParent` 处理，并允许媒体卡在二级面板中继续使用连续圆角
-            - **修复手电筒焦点通知圆角**：仅匹配 `miui_flashlight` 焦点通知，在背景模块绑定时替换其系统圆角，不轮询、不遍历视图树、不改其它焦点通知或取色
+            ### v1.5.1 更新内容
+            - **修复主题破解不生效**：严格按照 `HyperOS主题破解 1.0` 的 DexKit 查询语义改为字符串包含匹配（原版默认 `SIMILAR_REGEX`），并补齐 `android` 系统框架作用域与默认启用逻辑
+            - **主题破解同时保留**：系统框架 DRM、主题壁纸购买/大图标授权、智能助理付费小组件、系统桌面付费小组件（共 4 个作用域）
+            - **系统桌面圆角/玻璃 hook 已移除**：只保留主题破解里的桌面付费小组件 hook
+            - **超级岛音乐封面、控制中心展开媒体大卡封面、手电筒焦点通知**：继续使用上一版的连续圆角修复
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）

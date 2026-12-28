@@ -8,8 +8,8 @@ import java.util.zip.ZipFile
 /**
  * Small, read-only DEX string/instruction index used to find the two method
  * names that ThemeManager obfuscates in each release. The original module used
- * DexKit for this; keeping the search local avoids adding another native
- * library to the module.
+ * DexKit's default SIMILAR_REGEX matching (a plain substring match when the
+ * pattern has no ^/$ anchors), so the local search uses substring matching too.
  */
 internal object ThemeCrackDex {
     private val DEX_ENTRY = Regex("classes[0-9]*\\.dex")
@@ -149,17 +149,20 @@ internal object ThemeCrackDex {
             result: MutableMap<String, Method>,
         ) {
             val strings = collectStrings(codeOff) ?: return
-            if (pending.values.none { strings.containsAll(it.required) }) return
+            if (pending.values.none { matches(strings, it.required) }) return
             val method = resolveMethod(methodIndex, loader) ?: return
             val iterator = pending.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
-                if (strings.containsAll(entry.value.required) && entry.value.accept(method)) {
+                if (matches(strings, entry.value.required) && entry.value.accept(method)) {
                     result[entry.key] = method
                     iterator.remove()
                 }
             }
         }
+
+        private fun matches(found: Set<String>, required: Set<String>): Boolean =
+            required.all { needle -> found.any { value -> value.contains(needle) } }
 
         private fun collectStrings(codeOff: Int): Set<String>? = runCatching {
             val insnsSize = u32(codeOff + 12)

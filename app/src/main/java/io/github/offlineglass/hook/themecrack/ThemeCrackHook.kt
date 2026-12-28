@@ -42,14 +42,21 @@ internal object ThemeCrackHook {
         "/storage/emulated/0/Android/data/com.android.thememanager/files/MIUI/theme/.data/rights/theme"
 
     private val systemInstalled = AtomicBoolean()
+    private val systemInstalling = AtomicBoolean()
     private val installedPackages = ConcurrentHashMap.newKeySet<String>()
     private val dexScanStarted = AtomicBoolean()
 
     fun installSystemServer(module: XposedModule, classLoader: ClassLoader) {
-        if (!systemInstalled.compareAndSet(false, true)) return
-        ThemeCrackState.bind(module)
-        runCatching { installFramework(classLoader) }
-            .onFailure { log("system framework hooks unavailable: $it") }
+        if (systemInstalled.get()) return
+        if (!systemInstalling.compareAndSet(false, true)) return
+        try {
+            ThemeCrackState.bind(module)
+            val result = runCatching { installFramework(classLoader) }
+            if (result.isSuccess) systemInstalled.set(true)
+            else log("system framework hooks unavailable: ${result.exceptionOrNull()}")
+        } finally {
+            systemInstalling.set(false)
+        }
     }
 
     fun installForPackage(module: XposedModule, packageName: String, classLoader: ClassLoader) {
@@ -78,7 +85,10 @@ internal object ThemeCrackHook {
         // even if the feature was disabled while validateTheme was running.
         val validating = ThreadLocal.withInitial { 0 }
 
-        val validateHooks = XposedBridge.hookAllMethods(receiver, "validateTheme", object : XC_MethodHook() {
+        val validateMethods = receiver.declaredMethods.filter { it.name == "validateTheme" }
+        if (validateMethods.isEmpty()) error("ThemeReceiver.validateTheme not found")
+        validateMethods.forEach { method ->
+            XposedBridge.hookMethod(method, object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (ThemeCrackState.isEnabled()) validating.set(validating.get() + 1)
             }
@@ -87,10 +97,7 @@ internal object ThemeCrackHook {
                 val depth = validating.get()
                 if (depth > 0) validating.set(depth - 1)
             }
-        })
-        if (validateHooks.isEmpty()) {
-            log("system framework: ThemeReceiver.validateTheme not found; no hook installed")
-            return
+            })
         }
 
         // Only hook overloads that actually return DrmResult. A future ROM adding
@@ -107,8 +114,9 @@ internal object ThemeCrackHook {
                 })
                 legalHooks++
             }
+        if (legalHooks == 0) error("DrmManager.isLegal not found")
         log(
-            "system framework hooks installed: validateTheme=${validateHooks.size}" +
+            "system framework hooks installed: validateTheme=${validateMethods.size}" +
                 " isLegal=$legalHooks",
         )
     }
@@ -147,14 +155,7 @@ internal object ThemeCrackHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!ThemeCrackState.isEnabled()) return
                     val target = param.thisObject ?: return
-                    val category = fieldValue(target, "category") as? String
-                    if (category?.contains("rear", ignoreCase = true) == true) {
-                        // Rear-screen themes use a different apply path; forcing
-                        // bought there breaks apply. Let the real DRM check run.
-                        ThemeCrackRearScreen.mark()
-                    } else {
-                        setFieldValue(target, "bought", true)
-                    }
+                    setFieldValue(target, "bought", true)
                 }
             })
         }
@@ -224,7 +225,6 @@ internal object ThemeCrackHook {
             XposedBridge.hookMethod(drmMethod, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!ThemeCrackState.isEnabled()) return
-                    if (ThemeCrackRearScreen.isActive()) return
                     param.setResult(result)
                 }
             })
@@ -256,7 +256,7 @@ internal object ThemeCrackHook {
         )
         val field = findFieldOfType(target.javaClass, resourceType) ?: return
         val resource = fieldValue(target, field.name) ?: return
-        val productId = callNoArg(resource, "getProductId")?.toString() ?: return
+        val productId = callNoArg(resource, "getProductId")?.toString() ?: "null"
         val directory = File(LARGE_ICON_RIGHTS_DIR)
         if (!directory.exists() && !directory.mkdirs()) return
         val rights = File(directory, "$productId-largeicons.mra")
@@ -313,14 +313,16 @@ internal object ThemeCrackHook {
             true,
             loader,
         )
-        installAssistantRearSkip(
+        installReturnConstantByType(
             "com.miui.personalassistant.picker.business.detail.PickerDetailViewModel",
             "shouldCheckMamlBoughtState",
+            false,
             loader,
         )
-        installAssistantRearSkip(
+        installReturnConstantByType(
             "com.miui.personalassistant.picker.business.detail.PickerDetailViewModel",
             "isTargetPositionMamlPayAndDownloading",
+            false,
             loader,
         )
         installReturnConstantByType(
@@ -329,27 +331,6 @@ internal object ThemeCrackHook {
             true,
             loader,
         )
-    }
-
-    private fun installAssistantRearSkip(className: String, methodName: String, loader: ClassLoader) {
-        val type = runCatching { Class.forName(className, false, loader) }.getOrNull()
-        if (type == null) {
-            log("$className unavailable; skip $methodName")
-            return
-        }
-        val method = runCatching { type.declaredMethods.firstOrNull { it.name == methodName } }.getOrNull()
-        if (method == null) {
-            log("$className#$methodName not found")
-            return
-        }
-        XposedBridge.hookMethod(method, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                if (!ThemeCrackState.isEnabled()) return
-                if (ThemeCrackRearScreen.fromRearStack()) return
-                param.setResult(false)
-            }
-        })
-        log("hook $className#$methodName (rear-screen aware)")
     }
 
     // ----------------------------------------------------------------- launcher

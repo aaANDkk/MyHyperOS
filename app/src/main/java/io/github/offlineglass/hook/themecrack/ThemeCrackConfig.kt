@@ -15,7 +15,7 @@ import io.github.offlineglass.config.ModernSettingsBridge
 object ThemeCrackConfig {
     const val PREFS_NAME = "theme_crack_settings"
     const val KEY_ENABLED = "enabled"
-    const val DEFAULT_ENABLED = false
+    const val DEFAULT_ENABLED = true
 }
 
 data class ThemeCrackPrefs(

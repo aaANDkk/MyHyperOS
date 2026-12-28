@@ -54,9 +54,10 @@ internal fun SystemFrameworkThemeCrackCard() {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    "本功能同时 hook 4 个应用：系统框架（system）、主题壁纸（com.android.thememanager）、" +
+                    "本功能同时 hook 4 个应用：系统框架（system / android）、主题壁纸（com.android.thememanager）、" +
                         "智能助理（com.miui.personalassistant）、系统桌面（com.miui.home）。" +
-                        "请确认 LSPosed 中这 4 个作用域均已勾选。",
+                        "请确认 LSPosed 中主题壁纸、智能助理、系统桌面已勾选；系统框架至少勾选 system / android " +
+                        "（不同 LSPosed 版本显示不同；两个都显示时建议都勾选）。",
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )

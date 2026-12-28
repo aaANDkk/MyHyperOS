@@ -13,7 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * feature does not change any app's corner/glass configuration.
  */
 internal object ThemeCrackState {
-    @Volatile private var enabled = false
+    @Volatile private var enabled = ThemeCrackConfig.DEFAULT_ENABLED
     private val enabledListeners = CopyOnWriteArrayList<() -> Unit>()
     private val changeListener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
         if (key == null || key == ThemeCrackConfig.KEY_ENABLED) refresh(p, notify = true)
