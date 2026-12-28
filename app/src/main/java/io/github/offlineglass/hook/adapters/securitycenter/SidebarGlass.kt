@@ -62,7 +62,8 @@ internal object SidebarGlass {
     private var boundLoader: ClassLoader? = null
 
     fun installAtAttach() {
-        SidebarNativePathGlass.install()
+        // MyHyperOS perf: lazy-install RenderNode/View hooks only when a TurboLayout sidebar
+        // actually attaches to window — zero global RenderNode overhead when sidebar is unused.
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
         XposedBridge.hookMethod(attach, object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
@@ -77,7 +78,6 @@ internal object SidebarGlass {
 
     fun install(loader: ClassLoader) {
         if (boundLoader === loader) return
-        SidebarNativePathGlass.install()
         val panel = Class.forName("com.miui.gamebooster.windowmanager.newbox.TurboLayout", false, loader)
         require(RelativeLayout::class.java.isAssignableFrom(panel))
         getter = panel.declaredMethods.single {
@@ -148,7 +148,9 @@ internal object SidebarGlass {
     }
 
     private fun bindTarget(view: View) {
+        SidebarNativePathGlass.install()
         val tracker = observers.getOrPut(view) { SurfaceObserver(view) }
+        tracker.markDirty()
         tracker.attach(view)
         SidebarNativePathGlass.bindOutline(view)
         tracker.refresh(view)
@@ -165,6 +167,12 @@ internal object SidebarGlass {
         private val target = WeakReference(view)
         private var tree = WeakReference<ViewTreeObserver>(null)
         private var attachedListener = false
+        private var dirty = true
+        private var lastW = -1
+        private var lastH = -1
+        private var lastShown = false
+
+        fun markDirty() { dirty = true }
 
         fun attach(view: View) {
             if (!attachedListener) {
@@ -192,7 +200,11 @@ internal object SidebarGlass {
         }
 
         fun refresh(view: View) {
-            if (!enabled || !view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) {
+            dirty = false
+            lastW = view.width
+            lastH = view.height
+            lastShown = view.isShown
+            if (!enabled || !view.isAttachedToWindow || !lastShown || lastW <= 0 || lastH <= 0) {
                 if (!enabled) {
                     SidebarNativePathGlass.clear(view)
                     SystemUiNativeCorners.clear(view)
@@ -210,6 +222,12 @@ internal object SidebarGlass {
 
         override fun onPreDraw(): Boolean {
             val view = target.get() ?: return true
+            // O(1) fast-path during steady-state 120fps scrolling inside the sidebar:
+            // skip all reflection & Outline queries unless size, visibility, or material state changed.
+            if (!dirty && !SidebarNativePathGlass.consumeDirty(view) &&
+                view.width == lastW && view.height == lastH && view.isShown == lastShown) {
+                return true
+            }
             runCatching { refresh(view) }.onFailure { error ->
                 SidebarNativePathGlass.clear(view)
                 SystemUiNativeCorners.clear(view)
@@ -320,11 +338,14 @@ internal object SidebarGlass {
         private val layers = WeakHashMap<View, Layer>()
         private val owners = WeakHashMap<RenderNode, Layer>()
         private val outlineBindings = WeakHashMap<RenderNode, OutlineBinding>()
+        private val dirtyViews = WeakHashMap<View, Boolean>()
         private val outline = Outline()
         private val rect = Rect()
         private var contract: Contract? = null
         private var installed = false
         private var writingMode = false
+
+        fun consumeDirty(view: View): Boolean = dirtyViews.remove(view) == true
 
         fun install() {
             if (installed || Build.VERSION.SDK_INT < 34) return
@@ -344,7 +365,10 @@ internal object SidebarGlass {
                             return
                         }
                         val existing = tokens[view]
-                        if (existing == null || !existing.contentEquals(value)) tokens[view] = value.copyOf()
+                        if (existing == null || !existing.contentEquals(value)) {
+                            tokens[view] = value.copyOf()
+                            dirtyViews[view] = true
+                        }
                     }
                 })
                 hooks += XposedBridge.hookMethod(api.selectSource, object : XC_MethodHook() {
@@ -352,19 +376,28 @@ internal object SidebarGlass {
                         if (!onMain() || p.hasThrowable()) return
                         val view = p.thisObject as View
                         val source = p.args[0] as? View
-                        if (source == null) sources.remove(view)
-                        else if (sources[view]?.get() !== source) sources[view] = WeakReference(source)
+                        if (source == null) {
+                            if (sources.remove(view) != null) dirtyViews[view] = true
+                        } else if (sources[view]?.get() !== source) {
+                            sources[view] = WeakReference(source)
+                            dirtyViews[view] = true
+                        }
                     }
                 })
                 hooks += XposedBridge.hookMethod(api.setMode, object : XC_MethodHook() {
                     override fun beforeHookedMethod(p: MethodHookParam) {
-                        if (!onMain() || writingMode) return
-                        if (p.args[0] != BACKGROUND_MODE) drop(p.thisObject as View)
+                        if (writingMode || !onMain()) return
+                        val view = p.thisObject as View
+                        if (p.args[0] != BACKGROUND_MODE) {
+                            if (layers.containsKey(view)) drop(view)
+                        } else if (observers.containsKey(view)) {
+                            dirtyViews[view] = true
+                        }
                     }
                 })
                 hooks += XposedBridge.hookMethod(api.beginRecording, object : XC_MethodHook() {
                     override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!onMain() || owners.isEmpty() || p.hasThrowable()) return
+                        if (owners.isEmpty() || p.hasThrowable() || !onMain()) return
                         val layer = owners[p.thisObject] ?: return
                         val canvas = p.result as? RecordingCanvas ?: return
                         canvas.drawRenderNode(layer.node)
@@ -372,7 +405,7 @@ internal object SidebarGlass {
                 })
                 hooks += XposedBridge.hookMethod(api.setOutline, object : XC_MethodHook() {
                     override fun beforeHookedMethod(p: MethodHookParam) {
-                        if (!onMain() || !enabled || outlineBindings.isEmpty()) return
+                        if (!enabled || outlineBindings.isEmpty() || !onMain()) return
                         val binding = outlineBindings[p.thisObject] ?: return
                         val host = binding.host.get() ?: return
                         val source = p.args[0] as? Outline ?: return

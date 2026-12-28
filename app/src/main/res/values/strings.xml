@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MyHyperOS</string>
-    <string name="xposed_description">HyperOS 系统界面、桌面、手机管家圆角优化及常用应用悬浮底栏。</string>
+    <string name="xposed_description">HyperOS 圆角优化、后台保活及常用应用悬浮底栏。</string>
 </resources>

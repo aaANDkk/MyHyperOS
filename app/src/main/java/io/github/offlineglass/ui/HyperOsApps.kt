@@ -49,6 +49,7 @@ internal object HyperOsApps {
 
     fun targetForRoute(detailRoute: String): TargetSpec? {
         if (detailRoute == route) return entry
+        if (detailRoute == APPLOCKR_ROUTE) return TargetSpec(APPLOCKR_ROUTE, "android", "后台保活 (APPLock-R)", AdapterSource.DEDICATED)
         if (detailRoute == HM_COMMON_ROUTE) return TargetSpec(HM_COMMON_ROUTE, HM_COMMON_ROUTE, "底栏通用设置", AdapterSource.DEDICATED)
         if (detailRoute.startsWith(HM_ROUTE_PREFIX)) {
             val hmPkg = detailRoute.removePrefix(HM_ROUTE_PREFIX)

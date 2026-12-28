@@ -1075,6 +1075,19 @@ bool resolve(const Elf& elf,const Elf& metadata,Compare&& compare,HomeMaterialRo
   }
   if(owner&&std::find(std::begin(next.widget_owners.containers),std::end(next.widget_owners.containers),owner)==
             std::end(next.widget_owners.containers))result.maml_container=owner;
+  // Also recognize ServiceDelivery widgets (2x1/2x2/4x2 HyperOS service cards).
+  const auto sd=verified_methods({"ServiceDeliveryBuilder.build"});
+  if(!sd.empty()){
+   const auto body=sd.at("ServiceDeliveryBuilder.build");
+   unsigned sd_owner=0;bool sd_ambiguous=false;
+   for(const auto& call:calls(body.address,body.size))if(const auto cid=tag(call.target)){
+    if(sd_owner&&sd_owner!=cid){sd_ambiguous=true;break;}
+    sd_owner=cid;
+   }
+   if(!sd_ambiguous&&sd_owner&&sd_owner!=result.maml_container&&
+      std::find(std::begin(next.widget_owners.containers),std::end(next.widget_owners.containers),sd_owner)==
+      std::end(next.widget_owners.containers))result.service_delivery_container=sd_owner;
+  }
   return result;
  }();
  const char* create_clock="GadgetClock.createState";

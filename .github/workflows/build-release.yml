@@ -121,18 +121,20 @@ jobs:
           body: |
             ## MyHyperOS ${{ steps.apk.outputs.tag }}
 
-            基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0) 与 [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 整合优化的 HyperOS 4 LSPosed 模块：
+            基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.2.0 重点修复与瘦身
-            - **包体大幅瘦身**：剥离桌面原生 `.so` 调试符号、移除 `assets/mi_home_inprocess` 重复副本并仅打包 `arm64-v8a` 架构
-            - **修复系统桌面圆角不生效**：补齐 `META-INF/xposed/native_init.list`、`SettingsProvider` 原生通道及 `io.github.aaandkk.myhyperos` 包名校验
-            - **修复第三方底栏与闪退**：修复 R8 混淆规则解决 HyperModifier 闪退（小红书等）；修复 LiquidTab 残留包名并除小红书外全部切回 LiquidTab 原版引擎（闲鱼、美团、微信、抖音、B站、淘宝、京东、拼多多、高德、QQ音乐、Spotify、米家等 18 款）
-            - **修复界面退出空白**：修复从 HyperModifier 详情页返回应用列表时白屏的问题
-            - **超级岛音乐封面圆角**：为展开的超级岛音乐大卡片专辑封面补齐 Glasmio 连续圆角
-            - **锁屏快捷方式图标尺寸锁定**：调节锁屏左右下角柔光玻璃背景直径时，保持内部图标原尺寸不变
+            ### v1.3.0 更新内容
+            - **系统桌面真连续圆角修复**：原生柔光模式下若底层 `FillPathGeometry` ABI 不可用，改为无缝回退至 Impeller 原生 G2 超椭圆 (`RoundSuperellipseGeometry`)，彻底杜绝退化为普通圆形圆角
+            - **修复 2×1 小组件圆角不生效**：补齐 `MamlWidgetContainer` 与 `ServiceDeliveryBuilder`（服务卡片）小组件容器识别，放宽同级双裁剪层限制，全面支持 2×1 / 2×2 / 4×1 / 4×2 小组件
+            - **集成 APPLock-R 轻量后台保活**：在 `system_server` 中安全拦截 `ProcessCleanerBase#killOnce`（缓存反射 + `PROTECTIVE` 异常隔离 + 关闭时纳秒级直通），支持拦截上划清理与一键清理、白/黑名单与可搜索应用列表（需在 LSPosed 中勾选「系统框架」后重启生效）
+            - **系统级 Hook 极限轻量化**：
+              - `SystemUI`：移除 8 个冗余/每帧全局钩子（`SpringRecyclerView.draw`、`View.setBackgroundDrawable`、`ImageView.setImageDrawable`、`View.invalidateOutline`、`setMiViewMaterialType`、`setMiViewBlurMode`、`HeadsUpShadow`），剩余钩子全部加 O(1) 空表快路径
+              - `手机管家`：`RenderNode` 钩子改为懒加载（未呼出侧边栏零全局开销），`onPreDraw` 改为脏标记快路径（120Hz 滑动零反射）
+              - `系统桌面`：关闭全部 3 个冗余子模块及全部液态玻璃着色器钩子，仅保留极轻原生圆角与 `thread_local` 路径缓存
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
             - [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier)（原作者 **AritxOnly**，GPL-3.0）
+            - [1812z/APPLock-R](https://github.com/1812z/APPLock-R) & Mufanc / AppLock
           files: ${{ steps.apk.outputs.apk_path }}
           make_latest: true

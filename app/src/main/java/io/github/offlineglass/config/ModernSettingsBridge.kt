@@ -33,6 +33,10 @@ object ModernSettingsBridge {
         service?.scope?.let { if ("com.miui.securitycenter" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"
 
+    internal fun systemFrameworkScopeStatus(): String = runCatching {
+        service?.scope?.let { if ("system" in it || "android" in it) "granted" else "absent" }
+    }.getOrNull() ?: "unavailable"
+
     internal fun facebookScopeStatus(): String = runCatching {
         service?.scope?.let { if ("com.facebook.katana" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"
@@ -51,6 +55,7 @@ object ModernSettingsBridge {
                     LocalSettings.applyFormalDefaultsOnce(app)
                     publish(LocalSettings.exportPreferences(app))
                     publishHyperModifier(com.aritxonly.myhypermodifier.HyperModifierSettingsStore.prefs(app))
+                    publishAppLockR(io.github.offlineglass.hook.applockr.AppLockRSettingsStore.prefs(app))
                 }
             }
             override fun onServiceDied(value: XposedService) {
@@ -108,5 +113,26 @@ object ModernSettingsBridge {
             check(edit.commit()) { "HyperModifier remote settings commit failed" }
             Log.i("MyHyperOSModern", "modifier_settings published keys=${snapshot.size}")
         }.onFailure { Log.e("MyHyperOSModern", "modifier_settings publish failed", it) }
+    }
+
+    internal fun publishAppLockR(prefs: SharedPreferences): Unit = synchronized(mirrorLock) {
+        val current = service ?: return
+        val snapshot = prefs.all
+        runCatching {
+            val remote = current.getRemotePreferences(io.github.offlineglass.hook.applockr.AppLockRConfig.PREFS_NAME)
+            val edit = remote.edit().clear()
+            snapshot.forEach { (key, value) ->
+                when (value) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            check(edit.commit()) { "APPLock-R remote settings commit failed" }
+            Log.i("MyHyperOSModern", "applockr_settings published keys=${snapshot.size}")
+        }.onFailure { Log.e("MyHyperOSModern", "applockr_settings publish failed", it) }
     }
 }

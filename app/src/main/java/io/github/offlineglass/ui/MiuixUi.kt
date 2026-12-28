@@ -420,6 +420,7 @@ private fun MiuixHomeSubpage(page: ManagerHomeSubpage, padding: PaddingValues, s
             ManagerHomeSubpage.ACKNOWLEDGEMENTS -> {
                 item { MiuixAcknowledgementCard("big-dictator / LiquidTab（上游原项目）", "本模块 MyHyperOS 基于 LiquidTab v3.0.2（GNU GPL v3），保留其 Glasmio 连续曲率圆角算法、系统界面/桌面圆角内核/安全中心适配框架、UI 组件以及 YouTube / 闲鱼 / 美团底栏优化。点击查看上游项目。", PROJECT_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("AritxOnly / HyperModifier（上游致谢）", "感谢 AritxOnly 的 HyperModifier（GNU GPL v3），本模块合并了其 HyperGlassify 第三方应用悬浮底栏优化以及 4 项系统界面增强（锁屏 24 小时强制冒号、息屏时钟字重、锁屏快捷方式官方原生柔光玻璃、通知底部间距）。点击查看上游项目。", HYPERMODIFIER_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("1812z / APPLock-R（上游致谢）", "感谢 1812z 的 APPLock-R（及原作者 Mufanc / AppLock），本模块集成了其轻量级系统框架后台保活能力（拦截划卡与一键清理）。点击查看上游项目。", APPLOCKR_GITHUB_URL) }
                 item { GlasmioContributorCard(miuix = true) }
                 item { TopBarLayoutContributorCard(miuix = true) }
                 item {
@@ -508,6 +509,8 @@ private fun MiuixApps(
                         }, insideHyperOs = true)
                     }
                 }
+            } else if (key == APPLOCKR_ROUTE) {
+                AppLockRSettingsPage(padding)
             } else if (key.startsWith(HM_ROUTE_PREFIX)) {
                 HyperModifierAppDetailPage(key, padding, miuix = true)
             } else {
@@ -547,6 +550,7 @@ private fun MiuixAppList(
     insideHyperOs: Boolean = false,
 ) {
     val (hmPrefs, saveHmPrefs) = rememberHyperModifierPrefs()
+    val (appLockRPrefs, saveAppLockRPrefs) = rememberAppLockRPrefs()
     val systemTargets = remember(query, settings.installedPackages, settings.language) {
         HyperOsApps.systemMembers.filter {
             query.isBlank() || it.displayName.contains(query, true) || it.packageName.contains(query, true)
@@ -599,6 +603,26 @@ private fun MiuixAppList(
                     )
                 }
             }
+            if (query.isBlank() || "后台保活".contains(query, true) || "APPLock".contains(query, true) || "系统框架".contains(query, true)) {
+                item(key = "sys_applockr") {
+                    Card(Modifier.fillMaxWidth(), allowTilt = false) {
+                        ArrowPreference(
+                            title = "后台保活 (APPLock-R)",
+                            summary = "防止最近任务划卡与一键清理杀后台 · 需勾选「系统框架」",
+                            startAction = {
+                                ManagerHomeLeadingIcon(Icons.Rounded.Speed, tone = HomeIconTone.TEAL)
+                            },
+                            endActions = {
+                                ManagerStyleSwitch(
+                                    checked = appLockRPrefs.enabled,
+                                    onCheckedChange = { saveAppLockRPrefs(appLockRPrefs.copy(enabled = it)) },
+                                )
+                            },
+                            onClick = { onEntryTargetChange(APPLOCKR_ROUTE) },
+                        )
+                    }
+                }
+            }
         }
         if (ltThirdParty.isNotEmpty()) {
             item(key = "header_lt_3p") { HmSectionTitle(miuix = true, "第三方底栏优化（LiquidTab 原版引擎）") }
@@ -619,6 +643,26 @@ private fun MiuixAppList(
                         },
                         onClick = { onEntryTargetChange(target.key) },
                     )
+                }
+            }
+            if (query.isBlank() || "后台保活".contains(query, true) || "APPLock".contains(query, true) || "系统框架".contains(query, true)) {
+                item(key = "sys_applockr") {
+                    Card(Modifier.fillMaxWidth(), allowTilt = false) {
+                        ArrowPreference(
+                            title = "后台保活 (APPLock-R)",
+                            summary = "防止最近任务划卡与一键清理杀后台 · 需勾选「系统框架」",
+                            startAction = {
+                                ManagerHomeLeadingIcon(Icons.Rounded.Speed, tone = HomeIconTone.TEAL)
+                            },
+                            endActions = {
+                                ManagerStyleSwitch(
+                                    checked = appLockRPrefs.enabled,
+                                    onCheckedChange = { saveAppLockRPrefs(appLockRPrefs.copy(enabled = it)) },
+                                )
+                            },
+                            onClick = { onEntryTargetChange(APPLOCKR_ROUTE) },
+                        )
+                    }
                 }
             }
         }

@@ -4,6 +4,8 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
+import io.github.offlineglass.hook.applockr.AppLockRHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
 import io.github.offlineglass.targets.XiaomiSystemTargets
@@ -26,6 +28,12 @@ class ModernHookEntry : XposedModule() {
             io.github.offlineglass.hook.adapters.mi_home.HomeLspBootstrap.installProcess(processName)
         }.onFailure { XposedBridge.log("MyHyperOS launcher process entry failed: $it") }
         android.util.Log.i("MyHyperOSModern", "api=$apiVersion framework=$frameworkName process=$processName")
+    }
+
+    override fun onSystemServerStarting(param: SystemServerStartingParam) {
+        runCatching {
+            AppLockRHook.install(this, param)
+        }.onFailure { XposedBridge.log("MyHyperOS APPLock-R system_server entry failed: $it") }
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {

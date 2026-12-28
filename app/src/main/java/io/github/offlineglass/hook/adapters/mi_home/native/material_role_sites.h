@@ -22,6 +22,7 @@ struct HomeMaterialRoleSites {
  struct WidgetClip {
   uintptr_t mount=0;
   unsigned maml_container=0;
+  unsigned service_delivery_container=0;
   unsigned element_type=0,render_field=0,handle_field=0,layer_field=0,engine_field=0;
   unsigned native_ref_field=0,holder_field=0,peer_field=0;
   unsigned render_types[2]{},layer_types[2]{};

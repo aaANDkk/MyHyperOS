@@ -353,6 +353,14 @@ static unsigned widget_owner(uintptr_t element,const Heap&h){
 #endif
   return 16;
  }
+#ifdef LIQUIDTAB_LSP_INPROCESS
+ // Recognize MamlWidgetContainer (for 2x1/4x1/2x2 MAML cards whose glass backdrop sits
+ // above ScrollAwareMamlWidget) and ServiceDeliveryWidget (2x1/2x2 service cards).
+ if((material_roles.widget_clip.maml_container&&cid==material_roles.widget_clip.maml_container)||
+    (material_roles.widget_clip.service_delivery_container&&cid==material_roles.widget_clip.service_delivery_container)){
+  return 16;
+ }
+#endif
  return 0;
 }
 #ifdef LIQUIDTAB_LSP_INPROCESS
@@ -391,7 +399,7 @@ extern "C" __attribute__((visibility("hidden"))) double mi_home_maml_radius(
   report_widget_handoff();
  return applied;
 }
-struct WidgetClipCandidate {uintptr_t owner=0;uint64_t layer=0;unsigned role=0;};
+struct WidgetClipCandidate {uintptr_t owner=0;uint64_t layers[2]{};unsigned count=0;unsigned role=0;};
 static uintptr_t widget_clip_layer(uintptr_t element,const Heap& h){
  const auto& clip=material_roles.widget_clip;
  if(h.cid(element)!=clip.element_type)return 0;
@@ -441,20 +449,27 @@ static void collect_widget_clip(uintptr_t element,const Heap& h,WidgetClipCandid
  if(!id||id>>62)return;
  for(auto& entry:clips){
   if(entry.owner==owner){
-   if(entry.layer!=id){
-    // Two sibling clips cannot both be the card, including a previously
-    // registered candidate left behind by an earlier tree.
-    for(auto key:{entry.layer,id}){
-     auto* slot=&widget_clip_ids[key%256];
-     auto old=__atomic_load_n(slot,__ATOMIC_ACQUIRE);
-     if((old>>2)==key)__atomic_compare_exchange_n(slot,&old,0,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
-    }
-    entry.role=0;
+   for(unsigned i=0;i<entry.count;++i)if(entry.layers[i]==id)return;
+   if(entry.count<2&&entry.role){
+    // Allow up to two top-level sibling clips (e.g. 2x1 split cards or backdrop + content).
+    entry.layers[entry.count++]=id;
+    return;
    }
+   // Three or more sibling clips (e.g. unclipped multi-badge grids) are not card bounds.
+   for(unsigned i=0;i<entry.count;++i){
+    const auto key=entry.layers[i];
+    auto* slot=&widget_clip_ids[key%256];
+    auto old=__atomic_load_n(slot,__ATOMIC_ACQUIRE);
+    if((old>>2)==key)__atomic_compare_exchange_n(slot,&old,0,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+   }
+   auto* slot=&widget_clip_ids[id%256];
+   auto old=__atomic_load_n(slot,__ATOMIC_ACQUIRE);
+   if((old>>2)==id)__atomic_compare_exchange_n(slot,&old,0,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+   entry.role=0;
    return;
   }
   if(!entry.owner){
-   entry={owner,id,(role&home_surface_role::kSquareWidget)?2u:1u};
+   entry={owner,{id,0},1,(role&home_surface_role::kSquareWidget)?2u:1u};
    return;
   }
  }
@@ -954,12 +969,16 @@ extern "C" __attribute__((visibility("hidden"))) void mi_home_role_bootstrap(uin
 #ifdef LIQUIDTAB_LSP_INPROCESS
  bool new_widget_clip=false;
  if(!top)for(const auto& clip:widget_clips){
-  if(!clip.layer)break;
+  if(!clip.count)break;
   if(!clip.role)continue;
-  const uint64_t entry=(clip.layer<<2)|clip.role;
-  if(__atomic_exchange_n(&widget_clip_ids[clip.layer%256],entry,__ATOMIC_ACQ_REL)!=entry){
-   new_widget_clip=true;
-   __atomic_add_fetch(&widget_clip_claims,1,__ATOMIC_RELAXED);
+  for(unsigned i=0;i<clip.count;++i){
+   const uint64_t layer=clip.layers[i];
+   if(!layer)continue;
+   const uint64_t entry=(layer<<2)|clip.role;
+   if(__atomic_exchange_n(&widget_clip_ids[layer%256],entry,__ATOMIC_ACQ_REL)!=entry){
+    new_widget_clip=true;
+    __atomic_add_fetch(&widget_clip_claims,1,__ATOMIC_RELAXED);
+   }
   }
  }
  if(new_widget_clip)widget_repaint_pending=true;

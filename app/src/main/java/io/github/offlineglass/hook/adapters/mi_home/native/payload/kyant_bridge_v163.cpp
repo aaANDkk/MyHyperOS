@@ -676,7 +676,7 @@ static bool owned_menu_clip(const home_menu_curve::Clip&clip){
 }
 
 static ContinuousGeometry* rounded_superellipse(const Rect4&rect,const home_shape::Radii&raw){
- auto&replacement=curve_geometries[curve_geometry_tick++&31];replacement={engine+kMenuContinuousVtable,{rect.left,rect.top,rect.right,rect.bottom},raw};
+ auto&replacement=curve_geometries[curve_geometry_tick++&31];replacement={engine+kVtRoundSuperellipse,{rect.left,rect.top,rect.right,rect.bottom},raw};
  return &replacement;
 }
 static void* continuous_geometry(const Rect4&rect,const home_shape::Radii&raw,const home_menu_curve::Clip&clip,unsigned operation){
@@ -690,8 +690,10 @@ static void* desktop_clip(void* original,const ClipRecord&clip,const DesktopCont
                     !memcmp(&r.tl,&r.br,sizeof(r.tl));
  if(shape.continuous||!uniform){
   if(void* path=native_contour_path(rect,shape))return path;
-  // An engine without the validated path ABI can still let the shader own
-  // liquid coverage. Preserve native nonuniform geometry on unsupported ROMs.
+  // MyHyperOS: never downgrade continuous native desktop clips to plain circular
+  // RoundRect when the optional SkPath/FillPathGeometry ABI is unavailable on a ROM.
+  // Fall back to Impeller's native G2 RoundSuperellipseGeometry instead.
+  if(shape.continuous&&nativeMaterial)return rounded_superellipse(rect,r);
   if(!uniform&&nativeMaterial)return original;
  }
  auto& replacement=rounded_geometries[rounded_geometry_tick++&31];

@@ -1271,11 +1271,13 @@ internal object SystemUiGlass {
             }
         XposedBridge.hookMethod(View::class.java.getDeclaredMethod("onWindowVisibilityChanged", Int::class.javaPrimitiveType), object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
-                if (p.args[0] != View.VISIBLE) plates[p.thisObject]?.trim()
+                if (plates.isEmpty() || p.args[0] == View.VISIBLE) return
+                plates[p.thisObject]?.trim()
             }
         })
         XposedBridge.hookAllMethods(View::class.java, "dispatchAttachedToWindow", object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
+                if (candidates.isEmpty()) return
                 val v = p.thisObject as? View ?: return
                 val role = candidates[v] ?: return
                 register(v, role.first, role.second)
@@ -1283,7 +1285,7 @@ internal object SystemUiGlass {
         })
         XposedBridge.hookAllMethods(View::class.java, "setOutlineProvider", object : XC_MethodHook() {
             override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
+                if (writing || plates.isEmpty()) return
                 val plate = plates[p.thisObject] ?: return
                 if (plate.notification || (!plate.owned && !plate.secondaryOwnsOutline)) return
                 if (p.args[0] !== plate.provider) plate.outline = p.args[0] as? ViewOutlineProvider
@@ -1291,74 +1293,17 @@ internal object SystemUiGlass {
             }
         })
         XposedBridge.hookAllMethods(View::class.java, "setClipToOutline", object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (!p.hasThrowable()) SystemUiSliderColor.update(p.thisObject as View)
-            }
             override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
+                if (writing || plates.isEmpty()) return
                 val plate = plates[p.thisObject] ?: return
                 if (!plate.fusionClip && (!plate.owned || plate.fillClip == null)) return
                 plate.nativeClip = p.args[0] as Boolean
                 p.args[0] = true
             }
         })
-        XposedBridge.hookAllMethods(View::class.java, "setBackgroundDrawable", object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
-                fusionIcons[p.thisObject]?.let {
-                    it.background = p.args[0] as? Drawable
-                    p.args[0] = it.deviceCircle
-                    return
-                }
-                val plate = plates[p.thisObject] ?: return
-                if (plate.notification || !plate.owned || !enabled()) return
-                plate.background = p.args[0] as? Drawable
-                p.args[0] = plate.material
-            }
-        })
-        XposedBridge.hookAllMethods(ImageView::class.java, "setImageDrawable", object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
-                val plate = plates[p.thisObject] ?: return
-                if (!plate.icon || !plate.owned || !enabled()) return
-                val original = p.args[0] as? Drawable
-                plate.image = original
-                p.args[0] = foreground(original)
-            }
-        })
-        runCatching {
-            val getter = SystemUiMemberContract.unique(View::class.java, "getMiViewBlurMode", Int::class.javaPrimitiveType)
-            val update = SystemUiMemberContract.unique(View::class.java, "invalidateOutline", Void.TYPE)
-            XposedBridge.hookMethod(update, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!p.hasThrowable()) SystemUiSliderColor.geometryChanged(p.thisObject as View)
-                }
-            })
-            SystemUiSliderColor.install(getter)
-        }.onFailure { diagnostic("solid slider fill contract: ${it.message}") }
-        for (name in listOf("setMiViewMaterialType", "setMiViewBlurMode")) {
-            val method = View::class.java.declaredMethods.singleOrNull { it.name == name && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) }
-            if (method == null) { diagnostic("platform $name unavailable"); continue }
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (name == "setMiViewBlurMode" && !p.hasThrowable()) SystemUiSliderColor.update(p.thisObject as View)
-                }
-
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (writing) return
-                    fusionIcons[p.thisObject]?.let {
-                        val index = if (name == "setMiViewBlurMode") 1 else 0
-                        it.modes[index] = p.args[0] as Int
-                        p.args[0] = 0
-                        return
-                    }
-                    val plate = plates[p.thisObject] ?: return
-                    if ((!plate.owned && !plate.secondaryReplaced) || !enabled()) return
-                    plate.nativeValues[method] = p.args[0] as Int
-                    p.args[0] = 0
-                }
-            })
-        }
+        // MyHyperOS perf: removed global View.setBackgroundDrawable, ImageView.setImageDrawable,
+        // View.invalidateOutline, View.setMiViewMaterialType, and View.setMiViewBlurMode hooks —
+        // all were strictly for removed liquid-glass / solid-slider-fill / fusion-icon overrides.
     }
 
     private fun foreground(drawable: Drawable?): Drawable? =
