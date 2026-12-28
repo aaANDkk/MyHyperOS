@@ -12,12 +12,52 @@ import android.view.View
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.toPath
+import androidx.graphics.shapes.transformed
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+internal fun globalGlassBottomGapPx(view: View): Int {
+    val rootHeight = view.rootView.height.takeIf { it > 0 }
+    val displayHeight = view.resources.displayMetrics.heightPixels
+    val screenHeight = rootHeight ?: displayHeight
+    return (screenHeight * 68f / 2656f).roundToInt().coerceAtLeast(1)
+}
+
+internal fun scaleBottomBarMarginPx(base: Int, percent: Float): Int =
+    if (percent == 100f) base else (base * (percent.coerceIn(50f, 200f) / 100f)).roundToInt()
+
+internal fun checkFixedOutlinePairing(rect: RectF, radius: Float): String {
+    val side = min(rect.width(), rect.height())
+    val r = radius.coerceIn(0f, side / 2f)
+    val source = RoundedPolygon(
+        vertices = floatArrayOf(rect.left, rect.top, rect.right, rect.top,
+            rect.right, rect.bottom, rect.left, rect.bottom),
+        rounding = CornerRounding(r, 1f), centerX = rect.centerX(), centerY = rect.centerY(),
+    )
+    val target = SquircleReference().transformed(side, r, rect)
+    val progress = (-io.github.offlineglass.rendering.BottomBarIndicatorStyle.CURVE - 1f).coerceIn(0f, 1f)
+    val expected = androidx.graphics.shapes.Morph(source, target).asCubics(progress)
+    if (source.cubics.size != target.cubics.size || source.cubics.size != expected.size)
+        return "segments:${source.cubics.size}/${target.cubics.size}->${expected.size}"
+    fun coordinates(c: androidx.graphics.shapes.Cubic) = floatArrayOf(
+        c.anchor0X, c.anchor0Y, c.control0X, c.control0Y,
+        c.control1X, c.control1Y, c.anchor1X, c.anchor1Y,
+    )
+    for (shift in target.cubics.indices) {
+        if (expected.indices.all { i ->
+            val a = coordinates(source.cubics[i])
+            val b = coordinates(target.cubics[(i + shift) % expected.size])
+            val e = coordinates(expected[i])
+            a.indices.all { j -> (a[j] + (b[j] - a[j]) * progress).toBits() == e[j].toBits() }
+        }) return "equal"
+    }
+    return "controlPoints"
+}
 
 private val extendedCornerPaths = android.util.LruCache<List<Float>, Path>(12)
 
