@@ -42,7 +42,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
@@ -791,6 +803,7 @@ internal fun MiuixEffectSlider(
     var localValue by remember(value) { mutableFloatStateOf(value) }
     var pendingCommit by remember { mutableStateOf<Float?>(null) }
     var lastCommittedValue by remember(value) { mutableFloatStateOf(value) }
+    var showNumberInput by remember { mutableStateOf(false) }
     val lastPrev = remember { mutableFloatStateOf(value) }
     val detentController = remember(detents, range, value) { SliderDetentController(detents, range, value) }
     LaunchedEffect(value) { localValue = value }
@@ -806,19 +819,51 @@ internal fun MiuixEffectSlider(
         }
     }
     val view = LocalView.current
+    val localizedTitle = managerText(title)
+    val allowDecimal = valueSuffix.isEmpty() || valueSuffix.contains("dp", ignoreCase = true) ||
+        (range.endInclusive - range.start) <= 10f
+    if (showNumberInput) {
+        SliderNumberInputDialog(
+            title = localizedTitle.substringBefore('\n'),
+            currentValue = localValue,
+            range = range,
+            suffix = valueSuffix,
+            allowDecimal = allowDecimal,
+            onDismiss = { showNumberInput = false },
+            onConfirm = { entered ->
+                pendingCommit = null
+                localValue = entered
+                lastCommittedValue = entered
+                lastPrev.floatValue = entered
+                onPreview(entered)
+                onChange(entered)
+            },
+        )
+    }
     ManagerSliderFrame(inCard) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
-                val localizedTitle = managerText(title)
                 ManagerCardTitle(localizedTitle.substringBefore('\n'))
                 if ('\n' in localizedTitle) ManagerCardDescription(localizedTitle.substringAfter('\n'))
             }
-            Text(
-                valueFormatter?.invoke(localValue) ?: if (valueSuffix.isEmpty()) "${"%.1f".format(localValue)}" else "${localValue.toInt()}$valueSuffix",
-                color = MiuixTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+                    .clickable { showNumberInput = true }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    valueFormatter?.invoke(localValue) ?: if (valueSuffix.isEmpty()) "${"%.1f".format(localValue)}" else "${localValue.roundToInt()}$valueSuffix",
+                    color = MiuixTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         Slider(
@@ -860,6 +905,121 @@ internal fun MiuixEffectSlider(
         )
         SliderDetentLabels(detents, range, if (LocalDemoScene.current != null) DemoSliderInset else if (LocalIosStyle.current) 20f else 10f)
     }
+    }
+}
+
+@Composable
+internal fun SliderNumberInputDialog(
+    title: String,
+    currentValue: Float,
+    range: ClosedFloatingPointRange<Float>,
+    suffix: String = "",
+    allowDecimal: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: (Float) -> Unit,
+) {
+    val initialText = remember(currentValue, allowDecimal) {
+        if (allowDecimal) "%.1f".format(currentValue).removeSuffix(".0")
+        else "${currentValue.roundToInt()}"
+    }
+    var fieldValue by remember(initialText) {
+        mutableStateOf(TextFieldValue(initialText, TextRange(0, initialText.length)))
+    }
+    var invalid by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    val minLabel = if (allowDecimal) "%.1f".format(range.start).removeSuffix(".0") else "${range.start.roundToInt()}"
+    val maxLabel = if (allowDecimal) "%.1f".format(range.endInclusive).removeSuffix(".0") else "${range.endInclusive.roundToInt()}"
+    val submit = {
+        val parsed = fieldValue.text.trim().toFloatOrNull()
+        if (parsed == null || !parsed.isFinite()) {
+            invalid = true
+        } else {
+            val clamped = parsed.coerceIn(range.start, range.endInclusive)
+            onConfirm(if (allowDecimal) clamped else clamped.roundToInt().toFloat())
+            onDismiss()
+        }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .padding(20.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    title,
+                    style = MiuixTheme.textStyles.title4,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "输入数值（范围：$minLabel ~ $maxLabel${suffix.trim()}）",
+                    style = MiuixTheme.textStyles.body2,
+                    color = if (invalid) Color(0xFFD93025) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MiuixTheme.colorScheme.surface)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = { next ->
+                                val filtered = next.text.filter { ch ->
+                                    ch.isDigit() || (allowDecimal && ch == '.') || (range.start < 0f && ch == '-')
+                                }
+                                fieldValue = if (filtered == next.text) next else next.copy(text = filtered)
+                                invalid = false
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = MiuixTheme.colorScheme.onSurface,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (allowDecimal) KeyboardType.Decimal else KeyboardType.Number,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { submit() }),
+                            modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                        )
+                        if (suffix.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                suffix.trim(),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        text = "确定",
+                        onClick = submit,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 

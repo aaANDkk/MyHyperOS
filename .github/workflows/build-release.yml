@@ -127,6 +127,7 @@ jobs:
             - **系统桌面真连续圆角修复**：原生柔光模式下若底层 `FillPathGeometry` ABI 不可用，改为无缝回退至 Impeller 原生 G2 超椭圆 (`RoundSuperellipseGeometry`)，彻底杜绝退化为普通圆形圆角
             - **修复 2×1 小组件圆角不生效**：补齐 `MamlWidgetContainer` 与 `ServiceDeliveryBuilder`（服务卡片）小组件容器识别，放宽同级双裁剪层限制，全面支持 2×1 / 2×2 / 4×1 / 4×2 小组件
             - **集成 APPLock-R 轻量后台保活**：在 `system_server` 中安全拦截 `ProcessCleanerBase#killOnce`（缓存反射 + `PROTECTIVE` 异常隔离 + 关闭时纳秒级直通），支持拦截上划清理与一键清理、白/黑名单与可搜索应用列表（需在 LSPosed 中勾选「系统框架」后重启生效）
+            - **全模块进度条支持点击数值精准输入**：点击任意滑块右侧的数字标签（包括控制中心圆角编辑器）即可弹出数字输入框，直接键入精确数值并自动限幅生效
             - **系统级 Hook 极限轻量化**：
               - `SystemUI`：移除 8 个冗余/每帧全局钩子（`SpringRecyclerView.draw`、`View.setBackgroundDrawable`、`ImageView.setImageDrawable`、`View.invalidateOutline`、`setMiViewMaterialType`、`setMiViewBlurMode`、`HeadsUpShadow`），剩余钩子全部加 O(1) 空表快路径
               - `手机管家`：`RenderNode` 钩子改为懒加载（未呼出侧边栏零全局开销），`onPreDraw` 改为脏标记快路径（120Hz 滑动零反射）

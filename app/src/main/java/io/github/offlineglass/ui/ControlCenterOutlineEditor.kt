@@ -374,10 +374,37 @@ private fun ControlCenterRadiusPopup(
                 }
             }
             if (hasRadius && maxPercent > 0f) {
+                var showNumberInput by remember { mutableStateOf(false) }
+                if (showNumberInput) {
+                    SliderNumberInputDialog(
+                        title = "$label · 圆角大小",
+                        currentValue = current.coerceIn(0f, maxPercent),
+                        range = 0f..maxPercent,
+                        suffix = "%",
+                        allowDecimal = false,
+                        onDismiss = { showNumberInput = false },
+                        onConfirm = { entered ->
+                            onValueChange(entered)
+                            onValueChangeFinished()
+                        },
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     ManagerCardDescription("圆角大小")
-                    Text("${current.roundToInt()}%", color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+                            .clickable { showNumberInput = true }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text("${current.roundToInt()}%", color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                    }
                 }
                 ManagerStyleSlider(
                     value = current.coerceIn(0f, maxPercent),
