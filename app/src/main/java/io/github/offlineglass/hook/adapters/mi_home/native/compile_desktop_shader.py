@@ -1,6 +1,7 @@
 """Compile the active desktop shader for the two Impeller backends."""
 import argparse
 import hashlib
+import platform
 import re
 import subprocess
 from pathlib import Path
@@ -27,8 +28,9 @@ source = output / "kyant_folder_scene.frag"
 source.write_text(text, encoding="utf-8")
 stage = output / "kyant-folder-scene.iplr"
 prefix = "home_" + hashlib.sha256(text.encode()).hexdigest()[:16] + "_"
+impellerc = "impellerc.exe" if platform.system() == "Windows" else "impellerc"
 subprocess.run(
-    [str(tools / "impellerc.exe"), "--runtime-stage-vulkan", "--runtime-stage-gles", "--iplr",
+    [str(tools / impellerc), "--runtime-stage-vulkan", "--runtime-stage-gles", "--iplr",
      "--entry-point-prefix=" + prefix, "--input=" + str(source), "--sl=" + str(stage),
      "--spirv=" + str(output / "kyant-folder-scene.spv"), "--include=" + str(tools / "shader_lib")],
     check=True,

@@ -34,6 +34,24 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Flutter (for impellerc shader compiler)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Locate Flutter shader tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter precache --universal --no-web --no-ios --no-macos --no-windows --no-fuchsia
+          IMPELLERC=$(find "$FLUTTER_ROOT/bin/cache/artifacts/engine" -name "impellerc" -type f | head -n 1)
+          test -n "$IMPELLERC"
+          TOOLS_DIR=$(dirname "$IMPELLERC")
+          test -d "$TOOLS_DIR/shader_lib"
+          echo "FLUTTER_SHADER_TOOLS=$TOOLS_DIR" >> "$GITHUB_ENV"
+          ls -la "$TOOLS_DIR/impellerc" "$TOOLS_DIR/shader_lib"
+
       - name: Prepare Android SDK
         shell: bash
         run: |
