@@ -36,6 +36,7 @@ internal object SystemUiMediaCardCorners {
         private var coverGlasmio = false
         private var appliedCoverRadius: Float? = null
         private var nativeCoverOutline: ViewOutlineProvider? = null
+        private var nativeCoverClip: Boolean = false
         private val wideOutline = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 val radius = appliedCoverRadius ?: return
@@ -110,7 +111,6 @@ internal object SystemUiMediaCardCorners {
         init {
             root.addOnLayoutChangeListener(this)
             root.addOnAttachStateChangeListener(this)
-            device.addOnLayoutChangeListener(this)
         }
 
         fun owns(cover: View, device: View) = this.cover.get() === cover && this.device.get() === device
@@ -139,18 +139,20 @@ internal object SystemUiMediaCardCorners {
 
         fun update(restore: Boolean = false) {
             val root = host.get() ?: return
-            val output = device.get()?.takeIf { it.parent === root } ?: return
             val artwork = cover.get()?.takeIf { it.parent === root } ?: return
             val radius = if (!restore && limit(root) != null) runCatching { SystemUiGlass.radius(root) }
                 .onFailure { SystemUiGlass.diagnostic("media card radius: ${it.javaClass.simpleName}") }.getOrNull()
                 else null
             val artworkRadius = radius?.let(::coverRadius)
-            val continuous = wide && artworkRadius != null && SystemUiGlass.config?.systemUiShadeContinuousCorners == true
+            val continuous = artworkRadius != null && SystemUiGlass.config?.systemUiShadeContinuousCorners == true
             if (continuous && artwork.outlineProvider !== wideOutline) {
                 nativeCoverOutline = artwork.outlineProvider
+                nativeCoverClip = artwork.clipToOutline
                 artwork.outlineProvider = wideOutline
+                artwork.clipToOutline = true
             } else if (!continuous && artwork.outlineProvider === wideOutline) {
                 artwork.outlineProvider = nativeCoverOutline
+                artwork.clipToOutline = nativeCoverClip
                 nativeCoverOutline = null
             }
             val glasmio = continuous && SystemUiGlass.config?.systemUiGlasmioCurve == true
@@ -159,14 +161,8 @@ internal object SystemUiMediaCardCorners {
                 appliedCoverRadius = artworkRadius
                 artwork.invalidateOutline()
             }
-            if (output.width <= 0 || output.height <= 0) return
-            val inset = radius?.let(metrics::deviceCenterInset)
-            val left = if (inset == null) nativeLeft else if (root.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-                (inset - output.width * .5f).roundToInt()
-            else (root.width - inset - output.width * .5f).roundToInt()
-            val top = inset?.let { (it - output.height * .5f).roundToInt() } ?: nativeTop
-            if (output.left != left) output.offsetLeftAndRight(left - output.left)
-            if (output.top != top) output.offsetTopAndBottom(top - output.top)
+            // Keep `device_icon` strictly at HyperOS 4's native position so returning
+            // from the expanded player never snaps it rightward.
         }
     }
 

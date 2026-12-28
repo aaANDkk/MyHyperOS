@@ -492,17 +492,17 @@ internal object SystemUiGlass {
         installed = true
         SystemUiScope.install(loader)
         SystemUiShadeHeader.install(loader)
+        SystemUiMediaCoverCorners.install(loader)
         // Archived media-card layout experiment. Enable only for explicitly requested debugging.
         // SystemUiMediaLayout.install(loader)
         SystemUiBlur.install(loader)
-        SystemUiShadeBlend.install(loader)
         SystemUiControlBlend.install(loader)
         runCatching { SystemUiWindowBlur.installRadii() }.onFailure { diagnostic("window blur radii: ${it.message}") }
         if (!SystemUiMaterial.livePopup) {
             SystemUiWindowBlur.install()
-            SystemUiRtSampling.install()
         }
-        SystemUiMotion.installHost(loader)
+        // MyHyperOS perf: skipped SystemUiShadeBlend, SystemUiRtSampling (20 synchronized View/RTAnimatorNode
+        // property hooks), and SystemUiMotion.installHost (not needed in native corner-only mode).
         runCatching {
             val owner = Class.forName("com.android.systemui.shade.NotificationDismissViewController", false, loader)
             val button = owner.getDeclaredField("dismissView").apply {
@@ -922,6 +922,9 @@ internal object SystemUiGlass {
             }
         }
         SystemUiIslandExpanded.refresh()
+        SystemUiMediaCoverCorners.refresh()
+        if (previous?.systemUiHeaderGradientBlur != glass?.systemUiHeaderGradientBlur ||
+            previous?.enabled != glass?.enabled) SystemUiShadeHeader.refresh()
         if (previous?.enabled != glass?.enabled) SystemUiMediaCardArtwork.refresh()
         if (previous?.systemUiControlRadii != glass?.systemUiControlRadii) {
             SystemUiControlGeometry.setOverrides(glass?.systemUiControlRadii.orEmpty())
@@ -978,8 +981,7 @@ internal object SystemUiGlass {
         val panelColors = lazy(LazyThreadSafetyMode.NONE) { SystemUiPanelPalette.read(loader) }
         SystemUiControlGeometry.install(loader, handles)
         // MyHyperOS: keep native Control Center & Fusion Device Center layout/spacing untouched.
-        SystemUiButtonColors.install(loader, handles)
-        SystemUiMotion.installPlugin(loader, handles)
+        // Perf: skip SystemUiButtonColors & SystemUiMotion.installPlugin (liquid-glass-only).
         SystemUiSampling.install(loader, handles)
         SystemUiPanels.install(loader, handles, panelColors)
         notificationColors = panelColors.value.current()
@@ -1239,93 +1241,19 @@ internal object SystemUiGlass {
     }
 
     private fun hookBackgroundAndMaterial() {
-        // Keep the original drawable, its callback, state, tint and vendor blur.
-        // Record optics after the actual background and before labels/children.
-        fun drawOptics(view: View, plate: Plate, canvas: Canvas) {
-            canvas.translate(view.scrollX.toFloat(), view.scrollY.toFloat())
-            plate.material.setBounds(0, 0, view.width, view.height)
-            plate.material.draw(canvas)
-        }
-        // One-layer tile images contain only the glyph. Multi-layer images
-        // have one or two additional native state-color layers before it.
-        fun layeredTile(drawable: Drawable?) = drawable?.javaClass == LayerDrawable::class.java &&
-            (drawable as LayerDrawable).numberOfLayers in 2..3
-        val iconDraw = SystemUiMemberContract.unique(ImageView::class.java, "onDraw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(iconDraw, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val image = p.thisObject as ImageView
-                SystemUiLockscreen.draw(image, p.args[0] as Canvas)
-                val card = SystemUiControlGeometry.wideTile(image) ?: return
-                val plate = plates[image] ?: return
-                if (image.width <= 0 || image.height <= 0) return
-                val canvas = p.args[0] as Canvas
-                val drawable = image.drawable
-                val layers = (drawable as? LayerDrawable)?.takeIf { it.numberOfLayers in 1..3 }
-                val glyphIndex = layers?.numberOfLayers?.minus(1) ?: 0
-                val glyph = layers?.getDrawable(glyphIndex) ?: drawable
-                val metrics = card.metrics
-                val save = canvas.save()
-                try {
-                    canvas.translate(image.scrollX.toFloat(), image.scrollY.toFloat())
-                    val smoothing = config?.let { cornerSmoothing(image, it) } ?: 0f
-                    canvas.clipPath(plate.material.outline(image.width.toFloat(), image.height.toFloat(),
-                        radius(image), smoothing))
-                    fun draw(part: Drawable, left: Int, top: Int, width: Int, height: Int) {
-                        card.bounds.set(part.bounds)
-                        try {
-                            part.setBounds(left, top, left + width, top + height)
-                            part.draw(canvas)
-                        } finally { part.bounds = card.bounds }
-                    }
-                    if (layers != null) for (index in 0 until glyphIndex)
-                        draw(layers.getDrawable(index), 0, 0, image.width, image.height)
-                    if (plate.nativeBase && image.alpha > 0f && sdfMorphs[image] != false) {
-                        plate.material.setBounds(0, 0, image.width, image.height)
-                        plate.material.draw(canvas)
-                    }
-                    if (glyph != null) {
-                        val size = minOf(metrics.iconSize, image.height)
-                        val viewport = layers?.getLayerWidth(glyphIndex)?.takeIf { it > 0 }?.coerceAtMost(size) ?: size
-                        val extent = card.glyphExtent(glyph, viewport)
-                        draw(glyph, metrics.iconStart + (size - extent) / 2,
-                            (image.height - extent) / 2, extent, extent)
-                    }
-                    val label = SystemUiControlGeometry.tileLabel(image)
-                    if (label != null && label.text.isNotEmpty()) {
-                        val left = metrics.labelLeft(image.width)
-                        val available = (image.width - left - metrics.labelEnd).coerceAtLeast(0)
-                        val paint = card.paint
-                        if (card.label != label || card.measuredWidth != available) {
-                            paint.textSize = metrics.titleSize.toFloat()
-                            paint.typeface = android.graphics.Typeface.create("mipro-medium", android.graphics.Typeface.NORMAL)
-                            paint.color = label.color
-                            card.displayText = android.text.TextUtils.ellipsize(label.text, paint,
-                                available.toFloat(), android.text.TextUtils.TruncateAt.END).toString()
-                            card.label = label
-                            card.measuredWidth = available
-                        }
-                        canvas.drawText(card.displayText, left.toFloat(),
-                            (image.height - paint.ascent() - paint.descent()) * .5f, paint)
-                    }
-                    p.result = null
-                } catch (error: Exception) { renderFailed(image, error) }
-                finally { canvas.restoreToCount(save) }
-            }
-        })
+        // MyHyperOS perf: removed global ImageView.onDraw, ViewGroup.dispatchDraw,
+        // ViewGroup.drawChild, and LayerDrawable.draw hooks (all liquid-glass/legacy-only).
+        // View.drawBackground fast-paths immediately when plates is empty or view is untracked.
         val backgroundDraw = SystemUiMemberContract.unique(View::class.java, "drawBackground", Void.TYPE, Canvas::class.java)
         XposedBridge.framework().hook(backgroundDraw)
             .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH).intercept { chain ->
+                if (plates.isEmpty()) return@intercept chain.proceed()
                 val v = chain.thisObject as View
-                val plate = plates[v] ?: run {
-                    val result = chain.proceed()
-                    SystemUiIslandExpanded.draw(v, chain.args[0] as Canvas)
-                    return@intercept result
-                }
+                val plate = plates[v] ?: return@intercept chain.proceed()
                 if (plate.secondaryReplaced && SystemUiVolumeContour.sharesSliderBackdrop(v)) return@intercept null
                 val canvas = chain.args[0] as Canvas
-                // Some native states have an ordinary tinted Drawable in addition to the
-                // Bionics pass. Keep its state and pixels inside the same material contour.
-                val result = if (plate.secondaryReplaced) null else if (!plate.owned && v.background != null &&
+                if (plate.secondaryReplaced) return@intercept null
+                if (!plate.owned && v.background != null &&
                     (SystemUiControlGeometry.compactNetwork(v) || cardRoots[v] == "fusion" && config?.enabled == true ||
                         (config?.systemUiGlasmioCurve == true || plate.nativeRadiusOnly || SystemUiControlGeometry.usesSliderCardCurve(v)) && nativeCurve(v)) &&
                     v.width > 0 && v.height > 0
@@ -1340,77 +1268,7 @@ internal object SystemUiGlass {
                         chain.proceed()
                     } finally { canvas.restoreToCount(save) }
                 } else chain.proceed()
-                if (!plate.nativeBase || plate.notification || plate.drawSecondaryOnDispatch(v) ||
-                    sdfMorphs[v] == false || v.alpha <= 0f || cardRoots.containsKey(v) || brightnessTracks.containsKey(v) ||
-                    SystemUiControlGeometry.wideTile(v) != null ||
-                    plate.icon && layeredTile((v as ImageView).drawable)) return@intercept result
-                val save = canvas.save()
-                try { drawOptics(v, plate, canvas) } finally { canvas.restoreToCount(save) }
-                result
             }
-        // Container materials are drawn before their content, including on
-        // Android's skip-background fast path.
-        val dispatch = SystemUiMemberContract.unique(ViewGroup::class.java, "dispatchDraw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(dispatch, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val host = p.thisObject as ViewGroup
-                val plate = plates[host] ?: return
-                if (!plate.nativeBase || host.alpha <= 0f ||
-                    (!cardRoots.containsKey(host) && !plate.drawSecondaryOnDispatch(host))) return
-                val canvas = p.args[0] as Canvas
-                val save = canvas.save()
-                try { drawOptics(host, plate, canvas) } finally { canvas.restoreToCount(save) }
-            }
-        })
-        // Composite once between the crossfading native track backgrounds and the
-        // independently clipped progress. The icon and fill keep their own display lists.
-        val drawChild = SystemUiMemberContract.unique(ViewGroup::class.java, "drawChild", Boolean::class.javaPrimitiveType,
-            Canvas::class.java, View::class.java, Long::class.javaPrimitiveType)
-        XposedBridge.framework().hook(drawChild)
-            .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH).intercept { chain ->
-                val child = chain.args[1] as View
-                if (SystemUiControlStacks.hidesNativeChild(chain.thisObject, child)) return@intercept false
-                val canvas = chain.args[0] as Canvas
-                SystemUiHeadsUpShadow.drawBehind(chain.thisObject, child, canvas)
-                val track = brightnessFills[child]?.get() ?: return@intercept chain.proceed()
-                val plate = plates[track]
-                val mask = brightnessTracks[track]
-                if (mask != null && plate != null && track.parent === chain.thisObject &&
-                    mask.fill.get() === child && plate.nativeBase && track.isShown && enabled(modeFor(track))) {
-                    val save = canvas.save()
-                    try {
-                        mask.exclude(canvas, child)
-                        canvas.translate(track.left.toFloat(), track.top.toFloat())
-                        canvas.concat(track.matrix)
-                        drawOptics(track, plate, canvas)
-                    } finally { canvas.restoreToCount(save) }
-                }
-                chain.proceed()
-            }
-        val layersDraw = SystemUiMemberContract.unique(LayerDrawable::class.java, "draw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(layersDraw, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val layers = p.thisObject as LayerDrawable
-                val image = layers.callback as? ImageView ?: return
-                val plate = plates[image] ?: return
-                if (!plate.nativeBase || !plate.icon || image.drawable !== layers || !layeredTile(layers)) return
-                val inverse = plate.iconInverse
-                if (!image.imageMatrix.invert(inverse)) return
-                val canvas = p.args[0] as Canvas
-                val glyph = layers.numberOfLayers - 1
-                if (!(plate.statefulControl && plate.secondaryReplaced)) {
-                    for (index in 0 until glyph) layers.getDrawable(index)?.draw(canvas)
-                }
-                val save = canvas.save()
-                try {
-                    canvas.concat(inverse)
-                    canvas.translate(-image.paddingLeft.toFloat(), -image.paddingTop.toFloat())
-                    drawOptics(image, plate, canvas)
-                } finally { canvas.restoreToCount(save) }
-                layers.getDrawable(glyph)?.draw(canvas)
-                p.result = null
-            }
-        })
         XposedBridge.hookMethod(View::class.java.getDeclaredMethod("onWindowVisibilityChanged", Int::class.javaPrimitiveType), object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
                 if (p.args[0] != View.VISIBLE) plates[p.thisObject]?.trim()

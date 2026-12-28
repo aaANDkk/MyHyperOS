@@ -3,7 +3,7 @@ package io.github.offlineglass.hook.adapters.systemui;
 public final class SystemUiBlurPolicy {
     private SystemUiBlurPolicy() {}
     public static int scaledRadius(int nativeRequest, float fraction) {
-        float value = Float.isFinite(fraction) ? Math.max(0f, Math.min(1f, fraction)) : 1f;
+        float value = Float.isFinite(fraction) ? Math.max(0f, Math.min(2f, fraction)) : 1f;
         return Math.round(Math.max(0, nativeRequest) * value);
     }
 

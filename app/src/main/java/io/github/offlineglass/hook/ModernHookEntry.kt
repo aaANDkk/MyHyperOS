@@ -2,12 +2,13 @@ package io.github.offlineglass.hook
 
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
 import io.github.offlineglass.targets.XiaomiSystemTargets
 
-/** Routes SystemUI and SecurityCenter entry points in MyHyperOS. */
+/** Unified libxposed entry point for MyHyperOS (LiquidTab core + merged HyperModifier hooks). */
 class ModernHookEntry : XposedModule() {
     private var processName = ""
 
@@ -21,10 +22,22 @@ class ModernHookEntry : XposedModule() {
             XiaomiSystemTargets.isAvailable("com.miui.securitycenter")) {
             io.github.offlineglass.hook.adapters.securitycenter.SidebarGlass.installAtAttach()
         }
+        if (processName == "com.miui.home" && XiaomiSystemTargets.isAvailable(processName)) runCatching {
+            io.github.offlineglass.hook.adapters.mi_home.HomeLspBootstrap.installProcess(processName)
+        }.onFailure { XposedBridge.log("MyHyperOS launcher process entry failed: $it") }
         android.util.Log.i("MyHyperOSModern", "api=$apiVersion framework=$frameworkName process=$processName")
     }
 
+    override fun onPackageLoaded(param: PackageLoadedParam) {
+        runCatching {
+            com.aritxonly.myhypermodifier.HyperModifierEntry.onPackageLoaded(this, param)
+        }.onFailure { XposedBridge.log("MyHyperOS HyperModifier early hook failed: $it") }
+    }
+
     override fun onPackageReady(param: PackageReadyParam) {
+        runCatching {
+            com.aritxonly.myhypermodifier.HyperModifierEntry.onPackageReady(this, param)
+        }.onFailure { XposedBridge.log("MyHyperOS HyperModifier ready hook failed: $it") }
         val input = XC_LoadPackage.LoadPackageParam().apply {
             packageName = param.packageName
             processName = this@ModernHookEntry.processName

@@ -50,6 +50,7 @@ object ModernSettingsBridge {
                     }
                     LocalSettings.applyFormalDefaultsOnce(app)
                     publish(LocalSettings.exportPreferences(app))
+                    publishHyperModifier(com.aritxonly.myhypermodifier.HyperModifierSettingsStore.prefs(app))
                 }
             }
             override fun onServiceDied(value: XposedService) {
@@ -86,5 +87,26 @@ object ModernSettingsBridge {
             publishedRevision = revision
             Log.i("LiquidTabModern", "remote settings published revision=$revision")
         }.onFailure { Log.e("LiquidTabModern", "Remote settings export failed; local settings retained", it) }
+    }
+
+    internal fun publishHyperModifier(prefs: SharedPreferences): Unit = synchronized(mirrorLock) {
+        val current = service ?: return
+        val snapshot = prefs.all
+        runCatching {
+            val remote = current.getRemotePreferences(com.aritxonly.myhypermodifier.HyperModifierSettingsStore.PREFS_NAME)
+            val edit = remote.edit().clear()
+            snapshot.forEach { (key, value) ->
+                when (value) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            check(edit.commit()) { "HyperModifier remote settings commit failed" }
+            Log.i("MyHyperOSModern", "modifier_settings published keys=${snapshot.size}")
+        }.onFailure { Log.e("MyHyperOSModern", "modifier_settings publish failed", it) }
     }
 }

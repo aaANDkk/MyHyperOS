@@ -18,31 +18,29 @@ internal object SystemUiBootstrap {
             SystemUiConfig.connect(app)
             SystemUiGlass.connect(app)
         }
-        XposedBridge.hookMethod(Application::class.java.getDeclaredMethod("attach", Context::class.java),
+        XposedBridge.hookMethod(
+            Application::class.java.getDeclaredMethod("attach", Context::class.java),
             object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (!p.hasThrowable()) connect(p.thisObject as Application)
                 }
-            })
-        XposedBridge.hookMethod(Instrumentation::class.java.getMethod("callApplicationOnCreate", Application::class.java),
+            },
+        )
+        XposedBridge.hookMethod(
+            Instrumentation::class.java.getMethod("callApplicationOnCreate", Application::class.java),
             object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) { connect(p.args[0] as Application) }
-            })
+            },
+        )
     }
 
     @Synchronized fun install(loader: ClassLoader) {
         if (installed) return
         installed = true
-        runCatching { SystemUiWake.install(loader) }
-            .onFailure { XposedBridge.log("LiquidTab SystemUI wake lifecycle unavailable: $it") }
-        runCatching { SystemUiLockscreen.install(loader) }
-            .onFailure { XposedBridge.log("LiquidTab keyguard shortcut contract unavailable: $it") }
-        runCatching { SystemUiGestureHint.install(loader) }
-            .onFailure { XposedBridge.log("LiquidTab gesture hint unavailable: $it") }
+        // MyHyperOS: keep only SystemUI corner/blur/header glass and Super Island shape hooks.
+        // Dropped unused SystemUiWake, SystemUiLockscreen, SystemUiGestureHint, SystemUiIslandAudio.
         runCatching { SystemUiGlass.install(loader) }
-            .onFailure { XposedBridge.log("LiquidTab SystemUI glass unavailable: $it") }
-        runCatching { SystemUiIslandAudio.install(loader) }
-            .onFailure { XposedBridge.log("LiquidTab island audio unavailable: $it") }
+            .onFailure { XposedBridge.log("MyHyperOS SystemUI glass unavailable: $it") }
         runCatching { SystemUiIslandShape.install(loader) }
             .onFailure { XposedBridge.log("MyHyperOS island shape unavailable: $it") }
     }

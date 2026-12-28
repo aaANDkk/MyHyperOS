@@ -18,11 +18,13 @@ internal object XiaomiSystemTargets {
     fun isAvailable(packageName: String): Boolean = when (packageName) {
         "com.android.systemui" -> BuildConfig.INCLUDE_SYSTEM_UI && hasXiaomiLauncher()
         "com.miui.securitycenter" -> hasXiaomiLauncher()
-        else -> false
+        LAUNCHER_PACKAGE -> hasXiaomiLauncher()
+        else -> true
     }
 
     fun isVisibleInManager(target: TargetSpec, installedPackages: Set<String>): Boolean = when (target.packageName) {
         "com.android.systemui" -> BuildConfig.INCLUDE_SYSTEM_UI && LAUNCHER_PACKAGE in installedPackages
+        LAUNCHER_PACKAGE -> LAUNCHER_PACKAGE in installedPackages
         "com.miui.securitycenter" -> target.packageName in installedPackages
         else -> target.alwaysShowInManager || target.packageName in installedPackages
     }

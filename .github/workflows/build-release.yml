@@ -43,6 +43,8 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Decode optional release keystore
         shell: bash
@@ -101,13 +103,28 @@ jobs:
           body: |
             ## MyHyperOS ${{ steps.apk.outputs.tag }}
 
-            基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (`v3.0.2`, GPL-3.0) 精简提取的纯 **Glasmio 连续曲率圆角** LSPosed 模块：
+            基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (`v3.0.2`, GPL-3.0) 并融合 [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 的精简高性能 **Glasmio 连续曲率圆角 + 悬浮底栏** LSPosed 模块：
 
-            - 仅保留 **系统界面** (`com.android.systemui`) 与 **手机管家侧边栏** (`com.miui.securitycenter`) 的 Glasmio 连续圆角，移除安卓系统、系统桌面与智能助理 Hook
-            - 使用 HyperOS 4 原生 `MiDrawGlassPath` 路径玻璃通道渲染连续圆角，修复控制中心滑块、侧边音量条及手机管家侧边栏退化为普通模糊的问题
-            - 修复融合设备中心设备间距异常拉大问题
-            - 修复长按控制中心音量条进入/退出二级面板时圆角跳变问题
-            - 新增悬浮通知（Heads-Up）Glasmio 连续圆角优化
-            - 完整保留原作者 **bigdictator** 信息与上游开源致谢
+            ### 核心功能
+            - **系统界面 (`com.android.systemui`)**：
+              - 控制中心、通知中心、悬浮通知、超级岛（含展开大卡片）、音乐专辑封面与锁屏卡片 Glasmio 连续圆角（保留 HyperOS 4 原生材质）
+              - 修复融合设备中心设备间距异常拉大、音量条二级面板圆角跳变、控制中心播放器右上角设备图标回退右移问题
+              - 解锁全局背景模糊度 (`0%..200%`)、通知/控制中心背景缩放开关与程度、原生头部渐变模糊
+              - 合并来自 HyperModifier 的 4 项功能：锁屏 24 小时强制冒号、息屏时钟字重、锁屏快捷方式官方原生柔光玻璃（无自定义参数）、锁屏/悬浮通知底部间距
+            - **系统桌面 (`com.miui.home`)**：纯圆角模式，仅优化大文件夹与桌面小组件 Glasmio 连续圆角并提供独立圆角进度滑块（不改动 Dock 布局与模糊参数，兼容 HyperLight）
+            - **手机管家 (`com.miui.securitycenter`)**：侧边栏 Glasmio 连续圆角（原生材质）
+            - **第三方悬浮底栏**：YouTube、闲鱼、美团/美团外卖保留 LiquidTab 原版引擎；其余 24 款应用合并自 HyperModifier HyperGlassify 引擎
+
+            ### v1.1.0 界面与性能优化
+            - **UI 精简与规范**：移除自定义主题切换与多余的「设置」标签（精简为「主页 / 应用」），统一跟随系统深浅色与原生 Miuix 外观；控制中心圆角编辑器仅保留点选调圆角功能，移除无效的拉伸、拖拽与叠放控件
+            - **Hook 性能与功耗优化**：
+              - 移除 `SystemUiRtSampling`（20 个带锁的全局 `View`/`RTAnimatorNode` 动画属性 Hook）及全局 `ImageView.onDraw` / `ViewGroup.dispatchDraw` / `ViewGroup.drawChild` / `LayerDrawable.draw` / `ShadeHeaderClipController.drawChild` 热路径 Hook
+              - 停止注册未使用的 `SystemUiWake` / `SystemUiLockscreen` / `SystemUiGestureHint` / `SystemUiIslandAudio` / `SystemUiShadeBlend` / `SystemUiButtonColors` / `SystemUiMotion`
+              - HyperModifier 全部第三方应用与 4 项系统界面功能改为按需懒加载：关闭即零 Hook；底栏背景采样默认调整为 60 Hz 更省电
+              - 桌面 `HomeLspBootstrap` 在原生库加载完成后立即卸载 `System.load*` Hook，并跳过未使用的 `folder_interactions_v6.so`
+
+            ### 上游致谢
+            - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
+            - [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier)（原作者 **AritxOnly**，GPL-3.0）
           files: ${{ steps.apk.outputs.apk_path }}
           make_latest: true

@@ -37,13 +37,19 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
         InfoLinkCard(
             miuix,
             "上游项目 · LiquidTab (GitHub)",
-            "查看原作者 big-dictator 的 LiquidTab 开源项目与完整许可（GPL-3.0）。",
+            "查看原作者 big-dictator 的 LiquidTab 开源项目（GPL-3.0）：Glasmio 连续圆角、桌面圆角内核、YouTube/闲鱼/美团底栏。",
             { uriHandler.openUri(PROJECT_GITHUB_URL) },
         )
         InfoLinkCard(
             miuix,
+            "上游项目 · HyperModifier (GitHub)",
+            "感谢 AritxOnly 的 HyperModifier 开源项目（GPL-3.0）：第三方应用底栏优化、锁屏冒号/息屏字重/快捷方式官方柔光玻璃/通知底边距。",
+            { uriHandler.openUri(HYPERMODIFIER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
             "MyHyperOS · GitHub",
-            "基于 LiquidTab v3.0.2 精简提取的纯 Glasmio 连续圆角分支（仅保留 HyperOS 系统界面与手机管家侧边栏圆角，完整保留原生材质）。",
+            "融合 LiquidTab 与 HyperModifier 精简定制的个人 HyperOS 美化模块，保持干净与官方原生材质。",
             { uriHandler.openUri(MYHYPEROS_GITHUB_URL) },
         )
     }

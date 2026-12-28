@@ -161,7 +161,7 @@ internal object SystemUiBlur {
                     val original = p.args[0] as Float
                     nativeScales[view] = original
                     val config = SystemUiGlass.config
-                    if (config?.enabled != true || !config.usesShadeLiquidGlass) return
+                    if (config?.enabled != true) return
                     val modal = if (modalInputs.isEmpty()) null else modalInputs[view]
                     val requested = modal?.input?.scale(original, modal.initialScale) ?: original
                     val percent = scalePercent(config)
@@ -200,10 +200,11 @@ internal object SystemUiBlur {
     }.onFailure { SystemUiGlass.diagnostic("brightness mirror provider contract: ${it.message}") }
 
     fun fraction(config: GlassConfig?): Float =
-        config?.takeIf { it.enabled && it.usesShadeLiquidGlass }?.systemUiBlurFraction ?: 1f
+        config?.takeIf { it.enabled }?.systemUiBlurFraction?.coerceIn(0f, 2f) ?: 1f
 
     fun scalePercent(config: GlassConfig?): Int =
-        config?.takeIf { it.enabled && it.usesShadeLiquidGlass }?.systemUiShadeBackgroundScalePercent ?: 100
+        config?.takeIf { it.enabled && it.systemUiShadeBackgroundScaleEnabled }
+            ?.systemUiShadeBackgroundScalePercent?.coerceIn(0, 200) ?: 100
 
     private val scaleGetter by lazy {
         SystemUiMemberContract.unique(View::class.java, "getMiBackgroundBlurScaleRatio", Float::class.javaPrimitiveType)
@@ -216,7 +217,7 @@ internal object SystemUiBlur {
         val effective = IntArray(3)
 
         fun adjust(args: Array<Any?>, settings: GlassConfig?) {
-            val enabled = settings?.enabled == true && settings.usesShadeLiquidGlass
+            val enabled = settings?.enabled == true
             val fraction = fraction(settings)
             for (i in args.indices) {
                 val channel = if (args.size == 1) 0 else i + 1

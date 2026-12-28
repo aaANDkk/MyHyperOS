@@ -3,29 +3,77 @@ package io.github.offlineglass.hook.adapters.systemui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Outline
+import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.util.WeakHashMap
 
-/** Only the two surfaces published by the expanded island's background owner. */
+/**
+ * Applies Glasmio G2 continuous-curvature corners to the expanded Super Island big card
+ * (`expandedView` and `fakeExpandedView`) while preserving native HyperOS 4 materials.
+ */
 internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
+    private val main = Handler(Looper.getMainLooper())
     private val hooks = mutableMapOf<ClassLoader, XC_MethodHook.Unhook>()
-    private class Surface(val loader: ClassLoader, val radius: Int) {
-        var material: SystemUiMaterial? = null
-        var resumeSkip = false
-        val outline = Outline()
+
+    private class Surface(val loader: ClassLoader, val radiusResId: Int) {
+        var nativeOutline: ViewOutlineProvider? = null
+        var nativeClip: Boolean = false
+        var attached = false
+        var active = false
+        var glasmio = true
+        val probe = Outline()
+        val layoutListener = View.OnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
+            if (active && (r - l != or - ol || b - t != ob - ot)) {
+                v.invalidateOutline()
+                if (SystemUiNativePathGlass.hasToken(v)) {
+                    runCatching { SystemUiNativePathGlass.update(v) }
+                }
+            }
+        }
+        val glasmioOutline = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val w = view.width.toFloat()
+                val h = view.height.toFloat()
+                if (w <= 0f || h <= 0f) return
+                val nativeRadius = readNativeRadius(view)
+                val radius = minOf(nativeRadius, minOf(w, h) * 0.5f)
+                if (radius <= 0f) {
+                    nativeOutline?.getOutline(view, outline)
+                    return
+                }
+                outline.setPath(
+                    SystemUiGlassCurve.contour(w, h, radius, slider = false, glasmio = glasmio)
+                )
+            }
+        }
+
+        fun readNativeRadius(view: View): Float {
+            probe.setEmpty()
+            runCatching { nativeOutline?.getOutline(view, probe) }
+            if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) return probe.radius
+            if (radiusResId != 0) {
+                val dimen = runCatching { view.resources.getDimension(radiusResId) }.getOrDefault(0f)
+                if (dimen.isFinite() && dimen > 0f) return dimen
+            }
+            return 0f
+        }
     }
+
     private val surfaces = WeakHashMap<View, Surface>()
 
     fun install(loader: ClassLoader, context: Context) {
         if (hooks.containsKey(loader)) return
         runCatching {
             val base = loader.loadClass("miui.systemui.dynamicisland.window.content.DynamicIslandBaseContentView")
-            val update = SystemUiMemberContract.unique(base, "updateBackgroundBg", Void.TYPE,
-                View::class.java, Boolean::class.javaPrimitiveType!!)
+            val update = SystemUiMemberContract.unique(
+                base, "updateBackgroundBg", Void.TYPE,
+                View::class.java, Boolean::class.javaPrimitiveType!!
+            )
             val expanded = SystemUiMemberContract.unique(base, "getExpandedView", ViewGroup::class.java)
             val replica = SystemUiMemberContract.unique(base, "getFakeExpandedView", ViewGroup::class.java)
             val radius = context.resources.getIdentifier("island_radius", "dimen", context.packageName)
@@ -44,51 +92,57 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
         }.onFailure { SystemUiGlass.diagnostic("expanded island unavailable: ${it.message}") }
     }
 
-    fun active(view: View) = surfaces.isNotEmpty() && surfaces[view]?.material != null
+    // Native material mode never swaps out HyperOS 4's backdrop renderer.
+    fun active(view: View) = false
 
-    private fun sync(view: View, surface: Surface, enabled: Boolean = view.isAttachedToWindow &&
-        SystemUiGlass.enabled(SystemUiScope.Mode.SHADE) && SystemUiMaterial.livePopup) {
-        if (enabled && surface.material == null) {
-            surface.resumeSkip = view.willNotDraw()
-            surface.material = SystemUiMaterial(view)
-            SystemUiControlBlend.islandOptics(view, true)
-        } else if (!enabled && surface.material != null) {
-            surface.material?.release()
-            surface.material = null
-            if (surface.resumeSkip) view.setWillNotDraw(true)
-            SystemUiControlBlend.islandOptics(view, false)
+    private fun sync(
+        view: View,
+        surface: Surface,
+        enabled: Boolean = view.isAttachedToWindow &&
+            SystemUiGlass.config?.let { it.enabled && it.systemUiShadeContinuousCorners } == true,
+    ) {
+        val config = SystemUiGlass.config
+        if (enabled) {
+            if (!surface.active) {
+                surface.nativeOutline = view.outlineProvider
+                surface.nativeClip = view.clipToOutline
+                surface.active = true
+            }
+            if (!surface.attached) {
+                view.addOnLayoutChangeListener(surface.layoutListener)
+                surface.attached = true
+            }
+            surface.glasmio = config?.systemUiGlasmioCurve ?: true
+            if (view.outlineProvider !== surface.glasmioOutline) {
+                if (view.outlineProvider != null) surface.nativeOutline = view.outlineProvider
+                view.outlineProvider = surface.glasmioOutline
+            }
+            view.clipToOutline = true
+            view.invalidateOutline()
+            if (SystemUiNativePathGlass.hasToken(view)) {
+                runCatching { SystemUiNativePathGlass.update(view) }
+            }
+        } else if (surface.active) {
+            surface.active = false
+            if (surface.attached) {
+                view.removeOnLayoutChangeListener(surface.layoutListener)
+                surface.attached = false
+            }
+            if (view.outlineProvider === surface.glasmioOutline) {
+                view.outlineProvider = surface.nativeOutline
+            }
+            view.clipToOutline = surface.nativeClip
+            runCatching { SystemUiNativePathGlass.clear(view) }
+            view.invalidateOutline()
         }
-        if (enabled && view.willNotDraw()) view.setWillNotDraw(false)
         view.invalidate()
     }
 
-    fun draw(view: View, canvas: Canvas) {
-        if (view !is ViewGroup || surfaces.isEmpty() || !canvas.isHardwareAccelerated) return
-        val entry = surfaces[view] ?: return
-        val material = entry.material ?: return
-        val settings = SystemUiGlass.config ?: return
-        if (view.width <= 0 || view.height <= 0 || view.alpha <= 0f) return
-        val save = canvas.save()
-        try {
-            val outline = entry.outline
-            outline.setEmpty()
-            view.outlineProvider?.getOutline(view, outline)
-            val radius = when {
-                !outline.isEmpty && outline.radius > 0 -> outline.radius
-                entry.radius != 0 -> view.resources.getDimension(entry.radius)
-                else -> return
-            }
-            canvas.translate(view.scrollX.toFloat(), view.scrollY.toFloat())
-            material.drawIslandLens(canvas, view, settings, minOf(radius, minOf(view.width, view.height) * .5f))
-        } catch (failure: Exception) {
-            sync(view, entry, false)
-            SystemUiGlass.diagnostic("expanded island lens: ${failure.message}")
-        } finally { canvas.restoreToCount(save) }
-    }
+    fun draw(view: View, canvas: Canvas) = Unit
 
     fun refresh() {
         if (Looper.myLooper() !== Looper.getMainLooper()) {
-            android.os.Handler(Looper.getMainLooper()).post { refresh() }
+            main.post { refresh() }
             return
         }
         surfaces.forEach { (view, entry) -> sync(view, entry) }
