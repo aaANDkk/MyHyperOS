@@ -13,6 +13,7 @@ object ConfigContract {
     const val KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE = "systemui_shade_background_scale"
     const val KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED = "systemui_shade_background_scale_enabled"
     const val KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR = "systemui_header_gradient_blur"
+    const val KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT = "systemui_unify_focus_media_tint"
     const val KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND = "systemui_shade_background_blend"
     const val KEY_SYSTEM_UI_EXTRA_BLUR_RADIUS = "systemui_extra_blur_radius"
     const val KEY_SYSTEM_UI_SHADE_SOFT_GLASS = "systemui_shade_soft_glass"

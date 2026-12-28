@@ -28,6 +28,7 @@ data class GlassConfig(
     val systemUiShadeBackgroundScaleEnabled: Boolean = false,
     val systemUiShadeBackgroundScalePercent: Int = 100,
     val systemUiHeaderGradientBlur: Boolean = false,
+    val systemUiUnifyFocusMediaTint: Boolean = false,
     val systemUiShadeBackgroundBlendPercent: Int = 100,
     val systemUiGlassEnabled: Boolean = false,
     val systemUiShadeSoftGlass: Boolean = true,
@@ -349,6 +350,7 @@ data class GlassConfig(
         putBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, value.systemUiShadeBackgroundScaleEnabled)
         putInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, value.systemUiShadeBackgroundScalePercent)
         putBoolean(ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, value.systemUiHeaderGradientBlur)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, value.systemUiUnifyFocusMediaTint)
         putInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, value.systemUiShadeBackgroundBlendPercent)
         putFloat(ConfigContract.KEY_SYSTEM_UI_EXTRA_BLUR_RADIUS, value.systemUiExtraBlurRadius)
         putBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, value.systemUiShadeSoftGlass)
@@ -524,6 +526,7 @@ data class GlassConfig(
                 systemUiShadeBackgroundScaleEnabled = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, false),
                 systemUiShadeBackgroundScalePercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, 100),
                 systemUiHeaderGradientBlur = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, false),
+                systemUiUnifyFocusMediaTint = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, false),
                 systemUiShadeBackgroundBlendPercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, 100),
                 systemUiGlassEnabled = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_GLASS_ENABLED, true),
                 systemUiShadeSoftGlass = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, false),

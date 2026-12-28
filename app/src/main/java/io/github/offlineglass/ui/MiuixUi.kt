@@ -521,6 +521,8 @@ private fun MiuixApps(
                         }, insideHyperOs = true)
                     }
                 }
+            } else if (key == SYSTEM_FRAMEWORK_ROUTE) {
+                SystemFrameworkSettingsPage(padding) { onEntryTargetChange(APPLOCKR_ROUTE) }
             } else if (key == APPLOCKR_ROUTE) {
                 AppLockRSettingsPage(padding)
             } else if (key.startsWith(HM_ROUTE_PREFIX)) {
@@ -591,16 +593,10 @@ private fun MiuixAppList(
         if (systemTargets.isNotEmpty()) {
             item(key = "header_system") { HmSectionTitle(miuix = true, "小米系统组件") }
             items(systemTargets, key = { "sys_" + it.packageName }) { target ->
-                val subtitle = when (target.packageName) {
-                    "com.android.systemui" -> "圆角优化 · 背景模糊/缩放 · 头部渐变 · 锁屏与通知间距"
-                    "com.miui.home" -> "仅大文件夹与小组件 Glasmio 圆角（兼容 HyperLight）"
-                    "com.miui.securitycenter" -> "侧边栏 Glasmio 连续圆角（原生材质）"
-                    else -> settings.displayVersion(target.packageName) ?: target.packageName
-                }
                 Card(Modifier.fillMaxWidth(), allowTilt = false) {
                     ArrowPreference(
                         title = target.displayName,
-                        summary = subtitle,
+                        summary = target.packageName,
                         startAction = {
                             val shift = if (LocalDemoScene.current != null) appIconInset - 16.dp else 0.dp
                             AppIcon(target.packageName, target.displayName, Modifier.offset(x = shift).padding(end = 8.dp))
@@ -615,14 +611,15 @@ private fun MiuixAppList(
                     )
                 }
             }
-            if (query.isBlank() || "后台保活".contains(query, true) || "APPLock".contains(query, true) || "系统框架".contains(query, true)) {
-                item(key = "sys_applockr") {
+            if (query.isBlank() || "系统框架".contains(query, true) || "后台保活".contains(query, true) || "APPLock".contains(query, true) || "android".contains(query, true)) {
+                item(key = "sys_framework") {
                     Card(Modifier.fillMaxWidth(), allowTilt = false) {
                         ArrowPreference(
-                            title = "后台保活 (APPLock-R)",
-                            summary = "防止最近任务划卡与一键清理杀后台 · 需勾选「系统框架」",
+                            title = "系统框架",
+                            summary = "android",
                             startAction = {
-                                ManagerHomeLeadingIcon(Icons.Rounded.Speed, tone = HomeIconTone.TEAL)
+                                val shift = if (LocalDemoScene.current != null) appIconInset - 16.dp else 0.dp
+                                AppIcon("android", "系统框架", Modifier.offset(x = shift).padding(end = 8.dp))
                             },
                             endActions = {
                                 ManagerStyleSwitch(
@@ -630,7 +627,7 @@ private fun MiuixAppList(
                                     onCheckedChange = { saveAppLockRPrefs(appLockRPrefs.copy(enabled = it)) },
                                 )
                             },
-                            onClick = { onEntryTargetChange(APPLOCKR_ROUTE) },
+                            onClick = { onEntryTargetChange(SYSTEM_FRAMEWORK_ROUTE) },
                         )
                     }
                 }
@@ -655,26 +652,6 @@ private fun MiuixAppList(
                         },
                         onClick = { onEntryTargetChange(target.key) },
                     )
-                }
-            }
-            if (query.isBlank() || "后台保活".contains(query, true) || "APPLock".contains(query, true) || "系统框架".contains(query, true)) {
-                item(key = "sys_applockr") {
-                    Card(Modifier.fillMaxWidth(), allowTilt = false) {
-                        ArrowPreference(
-                            title = "后台保活 (APPLock-R)",
-                            summary = "防止最近任务划卡与一键清理杀后台 · 需勾选「系统框架」",
-                            startAction = {
-                                ManagerHomeLeadingIcon(Icons.Rounded.Speed, tone = HomeIconTone.TEAL)
-                            },
-                            endActions = {
-                                ManagerStyleSwitch(
-                                    checked = appLockRPrefs.enabled,
-                                    onCheckedChange = { saveAppLockRPrefs(appLockRPrefs.copy(enabled = it)) },
-                                )
-                            },
-                            onClick = { onEntryTargetChange(APPLOCKR_ROUTE) },
-                        )
-                    }
                 }
             }
         }

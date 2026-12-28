@@ -756,6 +756,7 @@ object LocalSettings {
         putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, value.systemUiShadeBackgroundScaleEnabled)
         putInt(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, value.systemUiShadeBackgroundScalePercent)
         putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, value.systemUiHeaderGradientBlur)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, value.systemUiUnifyFocusMediaTint)
         putInt(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, value.systemUiShadeBackgroundBlendPercent)
         putFloat(prefix + ConfigContract.KEY_SYSTEM_UI_EXTRA_BLUR_RADIUS, value.systemUiExtraBlurRadius)
         putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, value.systemUiShadeSoftGlass)

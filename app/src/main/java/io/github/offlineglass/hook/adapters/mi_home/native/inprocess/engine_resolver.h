@@ -24,6 +24,9 @@ struct Binding{uint64_t address=0,window=0,limit=0;std::vector<unsigned char> by
 struct NativeContour {
  Binding polygon,release_path,init_path,destroy_geometry,path_source;
  uint64_t table=0;
+ unsigned path_offset=48;
+ unsigned source_slot=24;
+ unsigned flags=0; // bit 0: polygon takes SkPath* in x0 (else x8); bit 1: release takes SkPathRef* data (else SkPath*)
 };
 static constexpr char contour_polygon[]="_ZN6SkPath7PolygonE6SkSpanIK7SkPointEb14SkPathFillTypeb";
 static constexpr char contour_polygon_builder[]="_ZN13SkPathBuilder10addPolygonE6SkSpanIK7SkPointEb";
@@ -144,75 +147,142 @@ static Binding verified_window(const Elf& elf,const Definition& owner,uint64_t a
  return {address,address,owner.address+owner.size,{code,code+size}};
 }
 
+static bool is_replayable_aarch64(uint32_t w){
+ // A one-word trampoline cannot replay a PC-relative instruction unchanged.
+ if((w&0x7c000000)==0x14000000||(w&0xff000010)==0x54000000||
+    (w&0x7e000000)==0x34000000||(w&0x7e000000)==0x36000000||
+    (w&0x1f000000)==0x10000000||(w&0x3b000000)==0x18000000)return false;
+ return true;
+}
+
 static NativeContour resolve_native_contour(const Elf& elf,
     const std::unordered_map<std::string,Definition>& definitions,const Definition* clip){
  auto find=[&](const char* name)->const Definition*{
   auto it=definitions.find(name);return it==definitions.end()?nullptr:&it->second;
  };
- auto entry=[&](const char* name,std::initializer_list<uint32_t> words)->Binding{
-  const auto* owner=find(name);
-  if(!owner)return {};
-  auto window=verified_window(elf,*owner,owner->address,words.size()*4);
-  if(window.bytes.size()!=words.size()*4||memcmp(window.bytes.data(),words.begin(),window.bytes.size()))return {};
-  return window;
- };
- // These native functions have LTO-lowered entries: SkPath destination
- // is x0, SkPathD2 takes the data pointer, and Contains takes s0/s1.
- const auto* polygon=find(contour_polygon);
- const auto* builder=find(contour_polygon_builder);
- const auto* detach=find(contour_polygon_detach);
- if(!polygon||!builder||!detach||!clip||builder->kind!=2||detach->kind!=2)return {};
- auto poly=verified_window(elf,*polygon,polygon->address,0x98);
- if(!poly.address)return {};
- uint32_t word[0x98/4];memcpy(word,poly.bytes.data(),sizeof(word));
  auto calls=[](uint32_t w,uint64_t pc,uint64_t target){
   return (w>>26)==0x25&&destination(w,pc)==int64_t(target);
  };
- if(word[5]!=0xaa0003f3||word[9]!=0x910023e0||
-    !calls(word[0x80/4],poly.address+0x80,builder->address)||
-    word[0x84/4]!=0x910023e1||word[0x88/4]!=0xaa1303e0||word[0x8c/4]!=0xaa1f03e2||
-    !calls(word[0x94/4],poly.address+0x94,detach->address))return {};
- auto release=entry(contour_release,{0xa9bf4ffe,0xb4000360,0xaa0003f3,0x12800000,0xaa1303e1});
- auto source=entry(contour_source,{0x9100c000,0xd65f03c0});
- auto destroy=entry(contour_destroy,{0xf81e0ffe,0xa9014ff4,0xf9402013});
+ // Verify SkPath::Polygon structurally and detect whether LTO lowered its
+ // SkPath destination to x0 or preserved standard AArch64 indirect return x8.
+ const auto* polygon=find(contour_polygon);
+ const auto* builder=find(contour_polygon_builder);
+ const auto* detach=find(contour_polygon_detach);
+ if(!polygon||!builder||!detach||!clip||polygon->kind!=2||builder->kind!=2||detach->kind!=2||
+    polygon->size<40||polygon->size>1024||polygon->size%4)return {};
+ auto poly=verified_window(elf,*polygon,polygon->address,polygon->size);
+ if(!poly.address)return {};
+ const size_t poly_count=polygon->size/4;
+ std::vector<uint32_t> word(poly_count);
+ memcpy(word.data(),poly.bytes.data(),polygon->size);
+ size_t add_idx=poly_count,det_idx=poly_count;
+ unsigned add_hits=0,det_hits=0;
+ for(size_t i=0;i<poly_count;++i){
+  const uint64_t pc=poly.address+i*4;
+  if(calls(word[i],pc,builder->address)){add_idx=i;++add_hits;}
+  if(calls(word[i],pc,detach->address)){det_idx=i;++det_hits;}
+ }
+ if(add_hits!=1||det_hits!=1||add_idx>=det_idx)return {};
+ unsigned x0_reg=0,x8_reg=0;
+ int x0_spill=-1,x8_spill=-1;
+ for(size_t i=0;i<add_idx;++i){
+  const uint32_t w=word[i];
+  if((w&0xffffffe0)==0xaa0003e0){const unsigned r=w&31;if(r>=19&&r<=28)x0_reg=r;}
+  if((w&0xffffffe0)==0xaa0803e0){const unsigned r=w&31;if(r>=19&&r<=28)x8_reg=r;}
+  if((w&0xffc003ff)==0xf90003e0)x0_spill=int((w>>10)&4095);
+  if((w&0xffc003ff)==0xf90003e8)x8_spill=int((w>>10)&4095);
+ }
+ bool det_uses_x0=false,det_uses_x8=false;
+ for(size_t i=add_idx+1;i<det_idx;++i){
+  const uint32_t w=word[i];
+  if(x0_reg&&(w==(0xaa0003e0u|(x0_reg<<16))||w==(0xaa0003e8u|(x0_reg<<16))))det_uses_x0=true;
+  if(x8_reg&&(w==(0xaa0003e0u|(x8_reg<<16))||w==(0xaa0003e8u|(x8_reg<<16))))det_uses_x8=true;
+  if(x0_spill>=0&&((w&0xffc003ff)==0xf94003e0||(w&0xffc003ff)==0xf94003e8)&&int((w>>10)&4095)==x0_spill)det_uses_x0=true;
+  if(x8_spill>=0&&((w&0xffc003ff)==0xf94003e0||(w&0xffc003ff)==0xf94003e8)&&int((w>>10)&4095)==x8_spill)det_uses_x8=true;
+ }
+ if(det_uses_x0==det_uses_x8)return {};
+ const unsigned poly_flag=det_uses_x0?1u:0u;
+
+ // Detect whether SkPath::~SkPath takes SkPathRef* directly in x0 (LTO) or SkPath* in x0 (standard ABI).
+ const auto* release_owner=find(contour_release);
+ if(!release_owner||release_owner->kind!=2||release_owner->size<16||release_owner->size>512||release_owner->size%4)return {};
+ const size_t rel_check=std::min<size_t>(release_owner->size,48);
+ auto release=verified_window(elf,*release_owner,release_owner->address,rel_check);
+ if(!release.address)return {};
+ uint32_t rel_w[12]{};memcpy(rel_w,release.bytes.data(),rel_check);
+ bool rel_takes_data=false,rel_takes_path=false;
+ for(size_t i=0;i<rel_check/4;++i){
+  const uint32_t w=rel_w[i];
+  if((w&0xff00001f)==0xb4000000){rel_takes_data=true;break;} // cbz x0, ...
+  if((w&0xffffffe0)==0xf9400000){ // ldr xR, [x0]
+   const unsigned r=w&31;
+   for(size_t j=i+1;j<rel_check/4&&j<=i+4;++j){
+    if((rel_w[j]&0xff00001f)==(0xb4000000u|r)){rel_takes_path=true;break;}
+   }
+   break;
+  }
+ }
+ if(rel_takes_data==rel_takes_path)return {};
+ const unsigned rel_flag=rel_takes_data?2u:0u;
+
+ // Read FillPathGeometry::GetSource() to discover DlPath's exact offset (typically +48).
+ const auto* source_owner=find(contour_source);
+ if(!source_owner||source_owner->kind!=2||source_owner->size!=8)return {};
+ auto source=verified_window(elf,*source_owner,source_owner->address,8);
+ if(!source.address)return {};
+ uint32_t sw[2]{};memcpy(sw,source.bytes.data(),8);
+ if((sw[0]&0xffc003ff)!=0x91000000||sw[1]!=0xd65f03c0)return {};
+ const unsigned path_offset=(sw[0]>>10)&4095u;
+ if(path_offset<16||path_offset>96||(path_offset&7))return {};
+
+ const auto* destroy_owner=find(contour_destroy);
  const auto* init_owner=find(contour_init);
- if(!init_owner||!release.address||!source.address||!destroy.address)return {};
- auto init=verified_window(elf,*init_owner,init_owner->address,24*4);
- if(!init.address)return {};
- uint32_t ctor[24];memcpy(ctor,init.bytes.data(),sizeof(ctor));
- if(ctor[5]!=0xaa0003f4||ctor[6]!=0xf9000008||ctor[7]!=0x52800600||
-    ctor[8]!=0xaa0103f3||ctor[10]!=0xf9400276||ctor[19]!=0xb9400a6a||
-    ctor[20]!=0x3940366b||ctor[23]!=0xf8018d16)return {};
  const auto* table=find(contour_geometry);
  const auto* dispatch=find(contour_dispatch);
- uint64_t slots[25];
- if(!table||table->kind!=1||table->size!=sizeof(slots)||!dispatch||dispatch->kind!=2||dispatch->size>2048)return {};
- const auto* data=elf.data(table->address,sizeof(slots));
+ if(!destroy_owner||destroy_owner->kind!=2||destroy_owner->size<12||
+    !init_owner||init_owner->kind!=2||init_owner->size<24||init_owner->size>1024||
+    !table||table->kind!=1||table->size<8*8||table->size>48*8||table->size%8||
+    !dispatch||dispatch->kind!=2||dispatch->size<32||dispatch->size>4096)return {};
+ auto destroy=verified_window(elf,*destroy_owner,destroy_owner->address,12);
+ auto init=verified_window(elf,*init_owner,init_owner->address,16);
+ if(!destroy.address||!init.address)return {};
+ const size_t slot_count=table->size/8;
+ std::vector<uint64_t> slots(slot_count);
+ const auto* data=elf.data(table->address,table->size);
  const auto* code=elf.code(dispatch->address,dispatch->size);
  if(!data||!code)return {};
- memcpy(slots,data,sizeof(slots));
- if(slots[0]||slots[1]||slots[2]!=destroy.address||slots[24]!=source.address)return {};
- // Verify the dispatcher is still constructing a FillPathGeometry with
- // inline DlPath at +48, then passing its stack address to Canvas.
- constexpr uint32_t layout[]={
-  0x390023ff,0x390063ff,0xb9002bff,0xf801c3ff,0x390093ff,0xf9001bf5,0x3c8383e0
- };
- bool matched=false;
- for(size_t i=7;i+22<dispatch->size/4;i++){
-  uint32_t w[29];memcpy(w,code+(i-7)*4,sizeof(w));
-  if(memcmp(w+7,layout,sizeof(layout))||w[2]!=0x3cc082c0||w[3]!=0xf90003e8||
-     w[22]!=0x910003e1||w[24]!=0x52800023||w[25]!=0x2a1f03e4)continue;
-  if((w[0]&0x9f00001f)!=0x90000008||(w[1]&0xffc003ff)!=0x91000108)continue;
-  const uint64_t pc=dispatch->address+(i-7)*4;
-  int64_t page_delta=((w[0]>>29)&3)|((w[0]>>3)&0x1ffffc);
-  if(page_delta&(1<<20))page_delta-=1<<21;
-  const uint64_t vtable=(pc&~4095ull)+page_delta*4096+((w[1]>>10)&0xfff);
-  const unsigned call=w[26]==0x2a1f03e5?27:26;
-  if(vtable==table->address+16&&calls(w[call],pc+call*4,clip->address))matched=true;
+ memcpy(slots.data(),data,table->size);
+ if(slots[0]||slots[1]||slots[2]!=destroy.address)return {};
+ unsigned source_slot=0,source_hits=0;
+ for(unsigned s=3;s<slot_count;++s)if(slots[s]==source.address){source_slot=s;++source_hits;}
+ if(source_hits!=1)return {};
+
+ // Verify DlDispatcherBase::clipPath constructs a FillPathGeometry (referencing
+ // table->address + 16) and passes it to Canvas::ClipGeometry.
+ const size_t dn=dispatch->size/4;
+ std::vector<uint32_t> dw(dn);
+ memcpy(dw.data(),code,dispatch->size);
+ bool has_vtable=false,has_clip_call=false;
+ for(size_t i=0;i<dn;++i){
+  const uint64_t pc=dispatch->address+i*4;
+  if(calls(dw[i],pc,clip->address))has_clip_call=true;
+  if((dw[i]&0x9f000000)==0x90000000){ // adrp xR, ...
+   const unsigned reg=dw[i]&31;
+   int64_t page_delta=((dw[i]>>29)&3)|((dw[i]>>3)&0x1ffffc);
+   if(page_delta&(1<<20))page_delta-=1<<21;
+   const uint64_t page=(pc&~4095ull)+page_delta*4096;
+   for(size_t j=i+1;j<dn&&j<=i+8;++j){
+    if((dw[j]&0xffc003ff)==(0x91000000u|(reg<<5)|reg)){
+     const uint64_t addr=page+((dw[j]>>10)&4095u);
+     if(addr==table->address+16)has_vtable=true;
+     break;
+    }
+   }
+  }
  }
- if(!matched)return {};
+ if(!has_vtable||!has_clip_call)return {};
  return {std::move(poly),std::move(release),std::move(init),std::move(destroy),
-         std::move(source),table->address+16};
+         std::move(source),table->address+16,path_offset,source_slot,poly_flag|rel_flag};
 }
 
 // Preserve the first instruction for the replay trampoline. The number of
@@ -595,11 +665,7 @@ class Resolver {
    if(!replay)return true;
    size_t skip=b.address-b.window;if(skip+4>b.bytes.size())return false;
    uint32_t w;memcpy(&w,b.bytes.data()+skip,4);
-   // A one-word trampoline cannot replay a PC-relative instruction unchanged.
-   if((w&0x7c000000)==0x14000000||(w&0xff000010)==0x54000000||
-      (w&0x7e000000)==0x34000000||(w&0x7e000000)==0x36000000||
-      (w&0x1f000000)==0x10000000||(w&0x3b000000)==0x18000000)return false;
-   return true;
+   return is_replayable_aarch64(w);
   }return false;
  }
  bool prepare(const char*path){
@@ -679,13 +745,11 @@ class Resolver {
    if(slot&&assign[0]==(0xf9400028|slot)&&assign[1]==(0xf9000008|slot)&&assign[2]==0xd65f03c0&&
       replacing[0]==(0xf9400008|slot)&&replacing[1]==(0xf9400049|slot)&&
       replacing[2]==0xeb09011f&&replacing[3]==0x1a9f17e0&&replacing[4]==0xd65f03c0){
-    const uint32_t round_entry[]={0xaa0003e8,0xbc45cd00,0xb9403109,0x2d408502,0x1e212000,0xbd400d00};
-    const uint32_t super_entry[]={0xf81c0ffe,0xa9015ff8,0xa90257f6,0xa9034ff4,0xaa0003f4,0xf9400020};
-    uint32_t words[6];
-    const auto round= instructions(round_clip,words,sizeof(words));
-    if(round&&!memcmp(words,round_entry,sizeof(words)))folder_clips.round_rect=round;
-    const auto super= instructions(super_clip,words,sizeof(words));
-    if(super&&!memcmp(words,super_entry,sizeof(words)))folder_clips.superellipse=super;
+    uint32_t first_word=0;
+    const auto round=instructions(round_clip,&first_word,sizeof(first_word));
+    if(round&&is_replayable_aarch64(first_word))folder_clips.round_rect=round;
+    const auto super=instructions(super_clip,&first_word,sizeof(first_word));
+    if(super&&is_replayable_aarch64(first_word))folder_clips.superellipse=super;
     folder_clips.id_offset=(slot>>10)*sizeof(uint64_t);
    }
   }

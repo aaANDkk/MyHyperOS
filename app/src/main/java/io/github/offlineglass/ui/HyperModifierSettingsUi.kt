@@ -251,6 +251,21 @@ internal fun LauncherCornerSettingsPage(
             }
         }
         item {
+            val statusSummary = remember(enabled, config.homeLargeFolderRadiusPercent, config.homeWidgetRadiusPercent) {
+                runCatching {
+                    val file = java.io.File(context.cacheDir, "mi_home_lsp_status.txt")
+                    if (!file.isFile) "尚未收到桌面进程回执（请重启桌面后查看）"
+                    else {
+                        val raw = file.readText()
+                        val contour = Regex("native_contour=([^\\s]+)").find(raw)?.groupValues?.getOrNull(1)
+                        val clips = Regex("folder_clips=([^\\s]+)").find(raw)?.groupValues?.getOrNull(1)
+                        val wClips = Regex("widget_native_clips=([0-9]+)").find(raw)?.groupValues?.getOrNull(1)
+                        val state = Regex("state=([^\\s]+)").find(raw)?.groupValues?.getOrNull(1) ?: "unknown"
+                        val contourOk = contour?.startsWith("1/") == true
+                        "状态：$state · Glasmio 路径：${if (contourOk) "已激活 ($contour)" else "未激活 (${contour ?: "未知"})"} · 图层追踪：${clips ?: "-"} · 小组件裁切：${wClips ?: "0"}"
+                    }
+                }.getOrDefault("无法读取桌面状态")
+            }
             HmCard {
                 val restart: () -> Unit = {
                     GlobalScope.launch(Dispatchers.IO) {
@@ -268,6 +283,12 @@ internal fun LauncherCornerSettingsPage(
                     title = "重启系统桌面",
                     summary = "切换桌面总开关后建议重启桌面生效",
                     onClick = restart,
+                )
+                io.github.offlineglass.ui.ManagerMiuixText(
+                    statusSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2,
+                    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
         }
@@ -498,6 +519,11 @@ internal fun SystemUiBlurAndHeaderSection(
                 summary = "调用 HyperOS 4 原生 ShadeHeaderClipController 头部渐变模糊",
                 checked = config.systemUiHeaderGradientBlur,
             ) { save(config.copy(systemUiHeaderGradientBlur = it)) }
+            HmSwitchItem(
+                title = "统一焦点通知和媒体通知取色",
+                summary = "让焦点通知与媒体通知的液态玻璃/模糊取色与普通通知保持一致（事件驱动，零额外开销）",
+                checked = config.systemUiUnifyFocusMediaTint,
+            ) { save(config.copy(systemUiUnifyFocusMediaTint = it)) }
         }
     }
 }

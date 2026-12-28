@@ -202,6 +202,12 @@ static std::string home_metrics(){
  else if(glass&2)glass_state=(glass>>8)?"filter_applied":"waiting_for_draw";
  else if(glass&1)glass_state="available";
  result+=" glass_state="+std::string(glass_state);
+ if(engine_bindings_ready){
+  const auto& nc=engine_resolver.native_contour;
+  const auto& fc=engine_resolver.folder_clips;
+  result+=" native_contour="+std::to_string(nc.table?1:0)+"/"+std::to_string(nc.path_offset)+"/"+std::to_string(nc.flags);
+  result+=" folder_clips="+std::to_string(fc.round_rect?1:0)+"/"+std::to_string(fc.superellipse?1:0);
+ }
  result+=" capture="+std::to_string(home_capture_binding.load())+"/"+std::to_string(home_capture_changes.load());
  if(parts[8].handle){
   if(auto texture=reinterpret_cast<uint32_t(*)()>(dlsym(parts[8].handle,"mi_home_wallpaper_size"))){

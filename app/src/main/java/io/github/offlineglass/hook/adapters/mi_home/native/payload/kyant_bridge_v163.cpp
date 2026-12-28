@@ -565,18 +565,20 @@ static thread_local ContinuousGeometry curve_geometries[32];static thread_local 
 static thread_local RoundedGeometry rounded_geometries[32];static thread_local unsigned rounded_geometry_tick;
 struct NativePathApi {
  uintptr_t vtable=0;
- void (*polygon)(void*,const home_shape::Point*,size_t,bool)=nullptr;
+ void (*polygon)(void*,const home_shape::Point*,size_t,bool,int,bool)=nullptr;
  void (*release)(void*)=nullptr;
  void (*init)(void*,const void*)=nullptr;
  void (*destroy)(void*)=nullptr;
+ unsigned path_offset=48;
+ unsigned flags=3; // bit 0: polygon x0 sret; bit 1: release SkPathRef* data
 };
 static NativePathApi native_path;
 struct NativePathGeometry {
- uintptr_t vtable=0;
- unsigned char geometry_state[40]{};
- alignas(8) unsigned char path[24]{};
+ alignas(8) unsigned char storage[160]{};
+ uintptr_t vtable()const{uintptr_t v=0;memcpy(&v,storage,sizeof(v));return v;}
+ void set_vtable(uintptr_t v){memcpy(storage,&v,sizeof(v));}
+ void* path_ptr(unsigned offset){return storage+offset;}
 };
-static_assert(offsetof(NativePathGeometry,path)==48&&sizeof(NativePathGeometry)==72);
 struct NativePathCache {
  struct Entry {
   Rect4 rect{};
@@ -586,7 +588,7 @@ struct NativePathCache {
  } entries[16];
  unsigned cursor=0;
  ~NativePathCache(){
-  for(auto& entry:entries)if(entry.geometry.vtable)native_path.destroy(&entry.geometry);
+  for(auto& entry:entries)if(entry.geometry.vtable())native_path.destroy(&entry.geometry);
  }
 };
 
@@ -606,10 +608,11 @@ extern "C" __attribute__((visibility("default"))) bool mi_home_dock_quadrant(flo
 }
 
 static void* native_contour_path(const Rect4& rect,const DesktopContour& shape){
- if(!native_path.vtable||rect.right<=rect.left||rect.bottom<=rect.top)return nullptr;
+ if(!native_path.vtable||native_path.path_offset<16||native_path.path_offset>96||
+    rect.right<=rect.left||rect.bottom<=rect.top)return nullptr;
  static thread_local NativePathCache cache;
  for(auto& entry:cache.entries){
-  if(entry.geometry.vtable&&entry.strength==shape.curve&&
+  if(entry.geometry.vtable()&&entry.strength==shape.curve&&
      !memcmp(&entry.rect,&rect,sizeof(rect))&&!memcmp(&entry.radii,&shape.radii,sizeof(shape.radii)))
    return &entry.geometry;
  }
@@ -638,14 +641,34 @@ static void* native_contour_path(const Rect4& rect,const DesktopContour& shape){
   }
  }
  struct {void* data;uint64_t flags;} sk_path{};
- native_path.polygon(&sk_path,points,count,true);
+ if(native_path.flags&1u){
+  native_path.polygon(&sk_path,points,count,true,0,false);
+ }else{
+#if defined(__aarch64__)
+  register void* r8 asm("x8")=&sk_path;
+  register const home_shape::Point* r0 asm("x0")=points;
+  register size_t r1 asm("x1")=count;
+  register uintptr_t r2 asm("x2")=1;
+  register uintptr_t r3 asm("x3")=0;
+  register uintptr_t r4 asm("x4")=0;
+  register uintptr_t fn asm("x16")=reinterpret_cast<uintptr_t>(native_path.polygon);
+  asm volatile("blr %0":"+r"(fn),"+r"(r0),"+r"(r1),"+r"(r2),"+r"(r3),"+r"(r4),"+r"(r8)
+               ::"x5","x6","x7","x9","x10","x11","x12","x13","x14","x15","x17","x30",
+                 "v0","v1","v2","v3","v4","v5","v6","v7",
+                 "v16","v17","v18","v19","v20","v21","v22","v23",
+                 "v24","v25","v26","v27","v28","v29","v30","v31","memory","cc");
+#else
+  return nullptr;
+#endif
+ }
  if(!sk_path.data)return nullptr;
  auto& entry=cache.entries[cache.cursor++%16];
- if(entry.geometry.vtable)native_path.destroy(&entry.geometry);
+ if(entry.geometry.vtable())native_path.destroy(&entry.geometry);
  entry.geometry={};
- native_path.init(entry.geometry.path,&sk_path);
- native_path.release(sk_path.data);
- entry.geometry.vtable=native_path.vtable;
+ native_path.init(entry.geometry.path_ptr(native_path.path_offset),&sk_path);
+ if(native_path.flags&2u)native_path.release(sk_path.data);
+ else native_path.release(&sk_path);
+ entry.geometry.set_vtable(native_path.vtable);
  entry.rect=rect;entry.radii=shape.radii;entry.strength=shape.curve;
  return &entry.geometry;
 }
@@ -863,7 +886,7 @@ extern "C" __attribute__((visibility("hidden"))) void* mi_home_prepare_clip(void
   const bool ownedFolder=roles==folder||roles==largeFolder;
   const bool ownedWidget=widgetContourEnabled&&widgetContour&&!ambiguousWidgetContour&&(roles==widget||roles==squareWidget);
   const uint64_t source=ownedDock||ownedFolder||ownedWidget?source_status():0;
-  if((source&3)==3&&((source>>8)&0xffffff)){
+  if((!liquid&&(ownedDock||ownedFolder||ownedWidget))||((source&3)==3&&((source>>8)&0xffffff))){
    if(interactionPath&&(__atomic_load_n(&interaction_contours,__ATOMIC_RELAXED)&interactionPath)!=interactionPath){
     __atomic_fetch_or(&interaction_contours,interactionPath,__ATOMIC_RELAXED);
     if(report_desktop_glass)report_desktop_glass();
@@ -908,6 +931,38 @@ extern "C" __attribute__((visibility("hidden"))) void* mi_home_prepare_clip(void
    const auto shape=desktop_contour(c,widgetSettings,nativeWidgetRole==2);
    report_widget_contour(c,shape);
    return desktop_clip(geometry,c,shape,true);
+  }
+ }
+ // MyHyperOS: non-composited desktop widgets (especially 2x1/4x1/2x2 widgets without a
+ // BackdropFilter) paint ClipRSuperellipse / ClipRRect directly into the page DisplayList
+ // without creating a ClipLayer (needsCompositing == false -> c.layer == 0).
+ // Catch them safely here while strictly excluding 1x1 icons, capsules, Dock (HyperLight),
+ // and fullscreen / Recents cards.
+ if(!liquid&&!cutout&&!rectangle&&!circular&&!tilted&&(super||vt==engine+kVtRoundRect)){
+  const float r0=raw.tl.x;
+  const bool uniform_r=r0>=8.f&&r0<=48.f&&fabsf(raw.tl.y-r0)<.05f&&
+   !memcmp(&raw.tl,&raw.tr,sizeof(raw.tl))&&!memcmp(&raw.tl,&raw.bl,sizeof(raw.tl))&&
+   !memcmp(&raw.tl,&raw.br,sizeof(raw.tl));
+  const float min_side=fminf(c.local_w,c.local_h);
+  const bool widget_size=c.local_w>=96.f&&c.local_h>=48.f&&r0<min_side*.45f;
+  if(uniform_r&&widget_size){
+   if(copy_bindings)copy_bindings(&semantic,&semantic_revision);
+   bool allowed=true;
+   if(semantic.viewport[0]>0&&semantic.viewport[1]>0){
+    const float vw=semantic.viewport[0],vh=semantic.viewport[1];
+    if(c.h>vh*.62f||c.w>vw*.96f)allowed=false;
+    if(allowed&&semantic.has_hotseat){
+     if(c.y+c.h*.5f>=semantic.hotseat.bounds[1]-4.f*c.scale)allowed=false;
+    }else if(allowed&&c.y>vh*.80f&&c.w>c.h*2.5f){
+     allowed=false;
+    }
+   }
+   if(allowed){
+    const unsigned widgetSettings=__atomic_load_n(&widget_shape,__ATOMIC_ACQUIRE);
+    const auto shape=desktop_contour(c,widgetSettings,false);
+    report_widget_contour(c,shape);
+    return desktop_clip(geometry,c,shape,true);
+   }
   }
  }
  return geometry;
@@ -2311,12 +2366,14 @@ __attribute__((constructor)) static void prepare(){
    dock_density=reinterpret_cast<decltype(dock_density)>(dlsym(dock,"mi_home_dock_density"));
   }
   auto resolve_contour=reinterpret_cast<int(*)(uintptr_t*)>(dlsym(runtime,"mi_home_native_contour"));
-  uintptr_t contour[6]{};
+  uintptr_t contour[7]{};
   if(resolve_contour&&resolve_contour(contour)){
    native_path={contour[0],reinterpret_cast<decltype(native_path.polygon)>(contour[1]),
                 reinterpret_cast<decltype(native_path.release)>(contour[2]),
                 reinterpret_cast<decltype(native_path.init)>(contour[3]),
-                reinterpret_cast<decltype(native_path.destroy)>(contour[4])};
+                reinterpret_cast<decltype(native_path.destroy)>(contour[4]),
+                unsigned(contour[5]?contour[5]:48),
+                unsigned(contour[6])};
   }
   report_menu_draw=reinterpret_cast<decltype(report_menu_draw)>(dlsym(runtime,"mi_home_report_menu_draw"));
   report_desktop_glass=reinterpret_cast<decltype(report_desktop_glass)>(dlsym(runtime,"mi_home_report_desktop_glass"));

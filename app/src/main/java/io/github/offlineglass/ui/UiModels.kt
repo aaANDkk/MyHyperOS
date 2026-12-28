@@ -47,7 +47,8 @@ internal enum class SystemUiSection(val route: String, val title: String, val su
 
     companion object {
         fun parentRoute(route: String?): String? {
-            if (route.isNullOrEmpty() || route.startsWith(HM_ROUTE_PREFIX) || route == APPLOCKR_ROUTE) return null
+            if (route.isNullOrEmpty() || route.startsWith(HM_ROUTE_PREFIX) || route == SYSTEM_FRAMEWORK_ROUTE) return null
+            if (route == APPLOCKR_ROUTE) return SYSTEM_FRAMEWORK_ROUTE
             return route.substringBeforeLast('/', missingDelimiterValue = "").ifEmpty { null }
         }
         fun forRoute(route: String?) = entries.firstOrNull { it.route == route }

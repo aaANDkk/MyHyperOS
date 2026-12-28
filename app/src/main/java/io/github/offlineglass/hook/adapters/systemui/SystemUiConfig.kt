@@ -60,6 +60,7 @@ internal object SystemUiConfig {
         }
         val audio = islandEnabled && config?.systemUiIslandAudio == true
         SystemUiGlass.applyConfig(config)
+        SystemUiUnifiedNotifTint.configure(config?.let { it.enabled && it.systemUiUnifyFocusMediaTint } == true)
         SystemUiControlArrangement.configure(config?.takeIf { it.enabled }?.systemUiControlArrangement.orEmpty())
         SystemUiFusionLayout.configurePreview(config?.takeIf { it.enabled }?.systemUiFusionPreviewCount ?: 0)
         SystemUiIslandShape.configure(

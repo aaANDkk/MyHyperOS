@@ -43,5 +43,7 @@ internal object SystemUiBootstrap {
             .onFailure { XposedBridge.log("MyHyperOS SystemUI glass unavailable: $it") }
         runCatching { SystemUiIslandShape.install(loader) }
             .onFailure { XposedBridge.log("MyHyperOS island shape unavailable: $it") }
+        runCatching { SystemUiUnifiedNotifTint.install(loader) }
+            .onFailure { XposedBridge.log("MyHyperOS unified notif tint unavailable: $it") }
     }
 }

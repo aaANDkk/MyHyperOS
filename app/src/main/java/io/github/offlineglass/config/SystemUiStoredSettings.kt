@@ -16,6 +16,7 @@ internal fun GlassConfig.withStoredSystemUiSettings(
     systemUiShadeBackgroundScaleEnabled = p.getBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, defaults.systemUiShadeBackgroundScaleEnabled),
     systemUiShadeBackgroundScalePercent = p.getInt(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, defaults.systemUiShadeBackgroundScalePercent),
     systemUiHeaderGradientBlur = p.getBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, defaults.systemUiHeaderGradientBlur),
+    systemUiUnifyFocusMediaTint = p.getBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, defaults.systemUiUnifyFocusMediaTint),
     systemUiShadeBackgroundBlendPercent = p.getInt(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, defaults.systemUiShadeBackgroundBlendPercent),
     systemUiGlassEnabled = p.getBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_GLASS_ENABLED, defaults.systemUiGlassEnabled),
     systemUiShadeSoftGlass = p.getBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, false),

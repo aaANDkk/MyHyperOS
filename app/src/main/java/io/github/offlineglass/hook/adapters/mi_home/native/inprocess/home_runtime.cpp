@@ -344,10 +344,10 @@ extern "C" __attribute__((visibility("default"))) bool mi_home_native_blur_capab
 extern "C" __attribute__((visibility("default"))) int mi_home_native_contour(uintptr_t* offsets){
  if(!engine_bindings_ready)return 0;
  const auto& path=engine_resolver.native_contour;
- if(!path.table)return 0;
+ if(!path.table||path.source_slot<3)return 0;
  const auto base=resolved_engine_base;
  const uint64_t* slots=reinterpret_cast<const uint64_t*>(base+path.table);
- if(slots[0]!=base+path.destroy_geometry.address||slots[22]!=base+path.path_source.address)return 0;
+ if(slots[0]!=base+path.destroy_geometry.address||slots[path.source_slot-2]!=base+path.path_source.address)return 0;
  for(const auto* binding:{&path.polygon,&path.release_path,&path.init_path,
                          &path.destroy_geometry,&path.path_source}){
   if(binding->bytes.empty()||memcmp(reinterpret_cast<const void*>(base+binding->window),
@@ -356,7 +356,8 @@ extern "C" __attribute__((visibility("default"))) int mi_home_native_contour(uin
  offsets[0]=base+path.table;
  offsets[1]=base+path.polygon.address;offsets[2]=base+path.release_path.address;
  offsets[3]=base+path.init_path.address;offsets[4]=base+path.destroy_geometry.address;
- offsets[5]=0; // Reserved. G2 coverage does not depend on vendor Contains.
+ offsets[5]=path.path_offset;
+ offsets[6]=path.flags;
  return 1;
 }
 extern "C" __attribute__((visibility("default"))) int mi_home_engine_patch_allowed(uintptr_t offset,int replay){return engine_bindings_ready&&engine_resolver.can_patch(offset,replay!=0);}

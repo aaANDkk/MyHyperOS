@@ -123,15 +123,11 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.3.0 更新内容
-            - **系统桌面真连续圆角修复**：原生柔光模式下若底层 `FillPathGeometry` ABI 不可用，改为无缝回退至 Impeller 原生 G2 超椭圆 (`RoundSuperellipseGeometry`)，彻底杜绝退化为普通圆形圆角
-            - **修复 2×1 小组件圆角不生效**：补齐 `MamlWidgetContainer` 与 `ServiceDeliveryBuilder`（服务卡片）小组件容器识别，放宽同级双裁剪层限制，全面支持 2×1 / 2×2 / 4×1 / 4×2 小组件
-            - **集成 APPLock-R 轻量后台保活**：在 `system_server` 中安全拦截 `ProcessCleanerBase#killOnce`（缓存反射 + `PROTECTIVE` 异常隔离 + 关闭时纳秒级直通），支持拦截上划清理与一键清理、白/黑名单与可搜索应用列表（需在 LSPosed 中勾选「系统框架」后重启生效）
-            - **全模块进度条支持点击数值精准输入**：点击任意滑块右侧的数字标签（包括控制中心圆角编辑器）即可弹出数字输入框，直接键入精确数值并自动限幅生效
-            - **系统级 Hook 极限轻量化**：
-              - `SystemUI`：移除 8 个冗余/每帧全局钩子（`SpringRecyclerView.draw`、`View.setBackgroundDrawable`、`ImageView.setImageDrawable`、`View.invalidateOutline`、`setMiViewMaterialType`、`setMiViewBlurMode`、`HeadsUpShadow`），剩余钩子全部加 O(1) 空表快路径
-              - `手机管家`：`RenderNode` 钩子改为懒加载（未呼出侧边栏零全局开销），`onPreDraw` 改为脏标记快路径（120Hz 滑动零反射）
-              - `系统桌面`：关闭全部 3 个冗余子模块及全部液态玻璃着色器钩子，仅保留极轻原生圆角与 `thread_local` 路径缓存
+            ### v1.4.0 更新内容
+            - **彻底修复系统桌面 Glasmio G2 连续圆角**：重构 `resolve_native_contour` 引擎解析逻辑，移除对 `SkPath::~SkPath`、`SkPath::Polygon`、`DlPath` 与 `DlDispatcherBase::clipPath` 的 35 条刚性指令偏移校验，改为结构化 ABI 校验（自动适配 `x0`/`x8` 返回约定与动态 `DlPath` 偏移），让大文件夹与小组件在 HyperOS 4 引擎上真正启用 64 段 Glasmio G2 连续圆角路径而非退回系统原版圆角；同步放宽 `ClipRRectLayer`/`ClipRSuperellipseLayer` 入口校验并新增桌面状态诊断回执
+            - **彻底修复 2×1 小组件圆角不生效**：针对无原生毛玻璃、走 `needsCompositing = false` 不生成 `ClipLayer` 的 2×1 / 4×1 / 2×2 / 4×2 桌面小组件，在 `mi_home_prepare_clip` 新增精准几何过滤分支（严格排除 1×1 图标、胶囊搜索栏、Dock 底栏与最近任务），完整生效小组件圆角缩放与 Glasmio G2 连续曲率，并继续完全兼容 HyperLight
+            - **新增「统一焦点通知和媒体通知取色」（系统界面）**：事件驱动拦截 `FocusNotification*Effect`、`MediaViewBlur*Effect` 与 `MediaViewGlassEffect`，将焦点通知与媒体通知的液态玻璃参数及模糊混色与普通通知完全统一（自定义彩色背景的焦点卡片保持原样；零轮询、零每帧开销）
+            - **重构「系统框架」入口与极简系统组件列表**：将「后台保活 (APPLock-R)」收归至「系统框架」条目下（采用系统框架图标，方便后续扩展），并将「小米系统组件」4 项副标题统一精简为单行包名
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）

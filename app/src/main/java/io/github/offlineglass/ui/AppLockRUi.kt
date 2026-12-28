@@ -45,7 +45,8 @@ import io.github.offlineglass.ui.ManagerMiuixText as Text
 import io.github.offlineglass.ui.ManagerStyleCard as MCard
 import io.github.offlineglass.ui.ManagerStyleSwitchPreference as MSwitchPreference
 
-internal const val APPLOCKR_ROUTE = "system/applockr"
+internal const val SYSTEM_FRAMEWORK_ROUTE = "system/framework"
+internal const val APPLOCKR_ROUTE = "system/framework/applockr"
 internal const val APPLOCKR_GITHUB_URL = "https://github.com/1812z/APPLock-R"
 
 private data class InstalledAppItem(
@@ -63,6 +64,64 @@ internal fun rememberAppLockRPrefs(): Pair<AppLockRPrefs, (AppLockRPrefs) -> Uni
         AppLockRSettingsStore.save(context, next)
     }
     return prefs to save
+}
+
+@Composable
+internal fun SystemFrameworkSettingsPage(
+    padding: PaddingValues,
+    onOpenAppLockR: () -> Unit,
+) {
+    val (prefs, save) = rememberAppLockRPrefs()
+    val scopeStatus = remember { ModernSettingsBridge.systemFrameworkScopeStatus() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = managerInset(),
+            end = managerInset(),
+            top = padding.calculateTopPadding() + 8.dp,
+            bottom = padding.calculateBottomPadding() + 20.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "sysfw_scope_notice") {
+            MCard(Modifier.fillMaxWidth(), allowTilt = false) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    val statusText = when (scopeStatus) {
+                        "granted" -> "系统框架作用域：已勾选"
+                        "absent" -> "系统框架作用域：未勾选（请前往 LSPosed 勾选「系统框架」）"
+                        else -> "使用提示：需在 LSPosed 中勾选「系统框架」"
+                    }
+                    Text(
+                        statusText,
+                        style = MiuixTheme.textStyles.body1,
+                        fontWeight = FontWeight.Medium,
+                        color = if (scopeStatus == "absent") Color(0xFFD93025) else MiuixTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "首次勾选「系统框架」后需重启设备生效；以下功能均采用轻量事件驱动钩子，关闭时零开销。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+        }
+        item(key = "sysfw_applockr_entry") {
+            MCard(Modifier.fillMaxWidth(), allowTilt = false) {
+                ManagerArrowPreference(
+                    title = "后台保活 (APPLock-R)",
+                    summary = if (prefs.enabled) "已开启 · 已选 ${prefs.protectedPackages.size} 个应用" else "未开启 · 防止最近任务划卡与一键清理",
+                    endActions = {
+                        ManagerStyleSwitch(
+                            checked = prefs.enabled,
+                            onCheckedChange = { save(prefs.copy(enabled = it)) },
+                        )
+                    },
+                    onClick = onOpenAppLockR,
+                )
+            }
+        }
+    }
 }
 
 @Composable
