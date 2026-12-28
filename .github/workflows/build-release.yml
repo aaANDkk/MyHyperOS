@@ -103,10 +103,14 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.4 更新内容
-            - **修复控制中心大卡/音乐卡/融合设备条背景透明回归**：移除 `Plate.onPreDraw()` 中过于激进的早退快路径，改为直接依赖 `SystemUiNativePathGlass` 精确的 `smallBlur/bigBlur/hasDisplayList()` 缓存，确保 `MiGlass` 液态玻璃在重开控制中心与渐变动画中稳定呈现；同时同步加固 `SidebarGlass` 的 `RenderNode` 有效性校验，保留 v1.5.3 清理的全部 11 个死全局 Hook 与蓝图 IPC 优化
-            - **彻底修复黑色手电筒专属焦点通知圆角**：针对 ART AOT 内联 7 指令 `getMaxRadius()` 导致上版 Hook 未命中的问题，改为在 `FocusNotificationGlassCustomBgEffect.apply` 与 `BloomStrokeRenderEffectApplier$LayoutChangeListener.onLayoutChange` 作用域内直接拦截不可内联的 JNI 方法 `RuntimeShader.setFloatUniform("uGeoPxSize", w, h, r)`，将通知圆角缩放值实时同步至 `bloom_stroke.sksl` 的 G2 超圆角 SDF 与高光描边，并支持拖动圆角滑条实时生效；同时补全非玻璃模式（`FocusNotificationNormalCustomBgEffect`）的 Glasmio 裁剪
-            - **融合设备中心全链路 Glasmio G2 连续圆角**（需勾选 `com.milink.service` 设备互联服务）与 **主题破解代码原样未动**
+            ### v1.5.5 更新内容
+            - **彻底修复超级岛展开手电筒大卡片纯圆角与材质退化**：
+              - 新增拦截超级岛外层裁剪容器 `IslandPropertyUpdater$updateContainer$1`、`FakeViewAnimator$updateFakeViewState$1`、`DynamicIslandContentFakeView$updateOutline$1` 的 `getOutline`，将 `island_radius` 展开态纯圆角 `Outline.setRoundRect` 替换为 Glasmio G2 连续曲率轮廓（收起态胶囊自动零开销透传）
+              - 修复 `SystemUiIslandExpanded` 先行替换 Path Outline 导致 `SystemUiNativePathGlass` 读取矩形失败、`MiGlass` 退化为平灰模糊的问题：改为保持矩形 Outline 直至 `MiDrawGlassPath`（`PATH_MODE`）成功接管，同时兼容 `updateExpandViewBlur` 的 `RenderNode.setPosition`，完整恢复展开卡片的原生液态玻璃质感与 Glasmio G2 连续圆角
+            - **彻底升级通知中心黑色手电筒焦点通知圆角与边缘锐度**：
+              - 彻底移除全局 `RuntimeShader.setFloatUniform` Hook，改为直接在 `FocusNotificationGlassCustomBgEffect.apply` 与 `BloomStrokeRenderEffectApplier$LayoutChangeListener.onLayoutChange` 中通过 `row.getTag(bloom_stroke_state)` 精准更新 `State.shader`（零全局开销）
+              - 将 `bloom_stroke.sksl` 升级为完全同款 `GlasmioCorner` G2 多项式与平滑肩部混合（`axisMix`），同时将外缘透明羽化由 ~5px 发虚灰边收紧为锐利 1px 抗锯齿边缘，完整保留 HyperOS 4 原生手电筒顶部柔光，并精确跟随通知圆角比例滑条实时缩放
+            - **保持既有修复与主题破解代码原样未动**
 
             ### LSPosed 作用域提示
             - 新增融合设备中心圆角需在 LSPosed 中勾选 **设备互联服务（`com.milink.service`）**（模块已写入推荐作用域列表，更新后可一键自动勾选并重启系统界面）
