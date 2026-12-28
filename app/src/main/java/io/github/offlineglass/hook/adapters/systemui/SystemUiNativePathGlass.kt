@@ -159,7 +159,12 @@ internal object SystemUiNativePathGlass {
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
 
-    fun update(view: View, radiusOverride: Float? = null, sliderOverride: Boolean? = null): Boolean {
+    fun update(
+        view: View,
+        radiusOverride: Float? = null,
+        sliderOverride: Boolean? = null,
+        clipBoundsPath: Boolean = false,
+    ): Boolean {
         val api = contract ?: return false
         val params = tokens[view]
         if (params == null || !view.isAttachedToWindow || !view.isShown || !view.isHardwareAccelerated ||
@@ -240,6 +245,7 @@ internal object SystemUiNativePathGlass {
                 source,
                 api.smallBlur.getInt(view),
                 api.bigBlur.getInt(view),
+                clipBoundsPath,
             )
             if (existing == null) {
                 layers[view] = layer
@@ -298,6 +304,7 @@ internal object SystemUiNativePathGlass {
         private var glasmioCurve = false
         private var sliderCurve = false
         private var preservesRadiusExtent = false
+        private var clipBounds = false
         private var source = WeakReference<View>(null)
         private var small = -1
         private var big = -1
@@ -316,10 +323,10 @@ internal object SystemUiNativePathGlass {
         }
 
         fun update(rect: Rect, r: Float, bottom: Float, slider: Boolean, preserveRadiusExtent: Boolean,
-            params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int) {
+            params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int, clipBoundsPath: Boolean = false) {
             val glasmio = SystemUiGlass.config?.systemUiGlasmioCurve == true
             val geometryChanged = glasmioCurve != glasmio || bounds != rect || radius != r || bottomRadius != bottom || sliderCurve != slider ||
-                preservesRadiusExtent != preserveRadiusExtent
+                preservesRadiusExtent != preserveRadiusExtent || clipBounds != clipBoundsPath
             val compositeChanged = geometryChanged || !node.hasDisplayList()
             val rerecord = compositeChanged || !glass.hasDisplayList() ||
                 params[EDGE_WIDTH] != last?.get(EDGE_WIDTH) || params[EDGE_POWER] != last?.get(EDGE_POWER)
@@ -368,7 +375,14 @@ internal object SystemUiNativePathGlass {
                     // atlas. Apply fractional coverage to the finished material.
                     val canvas = node.beginRecording(width, height)
                     try {
-                        if (rounded && !edgeCoverage.clip(canvas, path, width, height)) canvas.clipPath(path)
+                        if (rounded) {
+                            if (clipBoundsPath) {
+                                canvas.clipPath(path)
+                                edgeCoverage.clip(canvas, path, width, height)
+                            } else if (!edgeCoverage.clip(canvas, path, width, height)) {
+                                canvas.clipPath(path)
+                            }
+                        }
                         canvas.drawRenderNode(glass)
                     } finally { node.endRecording() }
                 }
@@ -378,6 +392,7 @@ internal object SystemUiNativePathGlass {
                 glasmioCurve = glasmio
                 sliderCurve = slider
                 preservesRadiusExtent = preserveRadiusExtent
+                clipBounds = clipBoundsPath
             }
         }
     }

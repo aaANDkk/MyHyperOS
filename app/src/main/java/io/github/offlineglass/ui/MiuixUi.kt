@@ -524,6 +524,8 @@ private fun MiuixApps(
                 }
             } else if (key == SYSTEM_FRAMEWORK_ROUTE) {
                 SystemFrameworkSettingsPage(padding) { onEntryTargetChange(APPLOCKR_ROUTE) }
+            } else if (key == SYSTEM_SETTINGS_ROUTE) {
+                SystemSettingsPage(padding)
             } else if (key == APPLOCKR_ROUTE) {
                 AppLockRSettingsPage(padding)
             } else if (key.startsWith(HM_ROUTE_PREFIX)) {
@@ -564,6 +566,7 @@ private fun MiuixAppList(
 ) {
     val (hmPrefs, saveHmPrefs) = rememberHyperModifierPrefs()
     val (appLockRPrefs, saveAppLockRPrefs) = rememberAppLockRPrefs()
+    val (sysSettingsPrefs, saveSysSettingsPrefs) = rememberSystemSettingsPrefs()
     val systemTargets = remember(query, settings.installedPackages, settings.language) {
         HyperOsApps.systemMembers.filter {
             query.isBlank() || it.displayName.contains(query, true) || it.packageName.contains(query, true)
@@ -608,6 +611,29 @@ private fun MiuixAppList(
                         },
                         onClick = { onEntryTargetChange(target.key) },
                     )
+                }
+            }
+            if (query.isBlank() || "系统设置".contains(query, true) || "设置".contains(query, true) ||
+                "com.android.settings".contains(query, true) || "Google".contains(query, true) ||
+                "图标".contains(query, true)) {
+                item(key = "sys_settings") {
+                    Card(Modifier.fillMaxWidth(), allowTilt = false) {
+                        ArrowPreference(
+                            title = "系统设置",
+                            summary = "com.android.settings",
+                            startAction = {
+                                val shift = if (LocalDemoScene.current != null) appIconInset - 16.dp else 0.dp
+                                AppIcon("com.android.settings", "系统设置", Modifier.offset(x = shift).padding(end = 8.dp))
+                            },
+                            endActions = {
+                                ManagerStyleSwitch(
+                                    checked = sysSettingsPrefs.enabled,
+                                    onCheckedChange = { saveSysSettingsPrefs(sysSettingsPrefs.copy(enabled = it)) },
+                                )
+                            },
+                            onClick = { onEntryTargetChange(SYSTEM_SETTINGS_ROUTE) },
+                        )
+                    }
                 }
             }
             if (query.isBlank() || "系统框架".contains(query, true) || "后台保活".contains(query, true) ||

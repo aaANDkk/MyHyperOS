@@ -959,7 +959,6 @@ internal object SystemUiGlass {
         pluginHooks[loader] = handles
         SystemUiMediaCardArtwork.install(loader, handles)
         SystemUiMediaCoverCorners.installPlugin(loader, handles)
-        SystemUiFocusNotificationCorners.install(loader, handles)
         val panelColors = lazy(LazyThreadSafetyMode.NONE) { SystemUiPanelPalette.read(loader) }
         SystemUiControlGeometry.install(loader, handles)
         // MyHyperOS: keep native Control Center & Fusion Device Center layout/spacing untouched.

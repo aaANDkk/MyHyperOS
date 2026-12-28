@@ -1,15 +1,11 @@
 package io.github.offlineglass.hook.adapters.systemui
 
 import android.content.Context
-import android.graphics.Outline
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.service.notification.StatusBarNotification
 import android.view.View
-import android.view.ViewOutlineProvider
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.reflect.Field
@@ -21,26 +17,11 @@ import java.util.WeakHashMap
  * notification corner radius to custom-background focus notifications (such as HyperOS 4's black
  * flashlight focus card, `business = "miui_flashlight"`, `colorBg = "#1A1A1A"`).
  *
- * Root cause on HyperOS 4:
- *  - `FocusNotificationGlassCustomBgEffect.apply` and
- *    `BloomStrokeRenderEffectApplier$LayoutChangeListener.onLayoutChange` attach `bloom_stroke.sksl`
- *    directly onto `ExpandableNotificationRow` and store `BloomStrokeRenderEffectApplier$State`
- *    in `row.getTag(R.id.bloom_stroke_state)`.
- *  - Stock `bloom_stroke.sksl` has three defects relative to Glasmio G2 notifications:
- *      1. `finalAlpha = smoothstep(0.0, -min(edge, 25.0), -boxSdf * edge)` feathers alpha inward
- *         over ~5px, creating a fuzzy halo that makes the dark card look smaller and duller.
- *      2. Its `polyFit` and hardcoded `axisMix = vec2(0.0)` differ by 4–7px at the corner shoulder
- *         from `GlasmioCorner` and snap abruptly to a circle when the radius nears `height / 2`.
- *      3. `uGeoPxSize.z` uses unscaled `row.getMaxRadius()` instead of following the module's
- *         `systemUiNotificationCornerPercent`.
- *  - By reading `State.shader` directly from `row.getTag(bloom_stroke_state)` inside `apply()` and
- *    `onLayoutChange()`, we avoid hooking `RuntimeShader` globally (zero overhead on other shaders),
- *    upgrade `State.shader` once per row to a Glasmio-patched `bloom_stroke.sksl` preserving 100%
- *    of HyperOS 4's native directional bloom lighting, and keep `uGeoPxSize.z` cleanly scaled.
+ * Reads `BloomStrokeRenderEffectApplier$State.shader` directly from `row.getTag(bloom_stroke_state)`
+ * inside `FocusNotificationGlassCustomBgEffect.apply` and `LayoutChangeListener.onLayoutChange`
+ * (zero global `RuntimeShader` hooks, zero dead plugin-side fallback hooks).
  */
 internal object SystemUiFocusNotificationCorners {
-    private const val FLASHLIGHT = "miui_flashlight"
-    private const val PLUGIN = "miui.systemui.plugin"
     private const val SYSTEM_UI = "com.android.systemui"
     private const val VIEW_EFFECT_PKG = "com.android.systemui.statusbar.notification.style.vieweffect"
 
@@ -64,7 +45,6 @@ internal object SystemUiFocusNotificationCorners {
     private val main = Handler(Looper.getMainLooper())
     private val bloomRows = WeakHashMap<View, BloomEntry>()
     private val normalCustomRows = WeakHashMap<View, Boolean>()
-    private val boundViews = WeakHashMap<View, CornerBinding>()
 
     private var hostInstalled = false
     private var bloomTagId = 0
@@ -81,57 +61,6 @@ internal object SystemUiFocusNotificationCorners {
         var usingGlasmio: Boolean = false,
     )
 
-    private class CornerBinding(view: View) {
-        var nativeOutline: ViewOutlineProvider? = view.outlineProvider
-        var nativeClip: Boolean = view.clipToOutline
-        var active = false
-        var attached = false
-        var glasmio = true
-        var scale = 1f
-        val probe = Outline()
-        val layoutListener = View.OnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
-            if (active && (r - l != or - ol || b - t != ob - ot)) {
-                v.invalidateOutline()
-            }
-        }
-        val provider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, outline: Outline) {
-                val width = v.width.toFloat()
-                val height = v.height.toFloat()
-                if (width <= 0f || height <= 0f) return
-                val baseRadius = resolveBaseRadius(v)
-                if (baseRadius <= 0f) {
-                    nativeOutline?.getOutline(v, outline)
-                    return
-                }
-                val fitted = SystemUiMaterial.fittedRadius(width, height, baseRadius * scale)
-                outline.setPath(
-                    SystemUiGlassCurve.contour(width, height, fitted, glasmio = glasmio),
-                )
-            }
-        }
-
-        private fun resolveBaseRadius(v: View): Float {
-            probe.setEmpty()
-            runCatching { nativeOutline?.getOutline(v, probe) }
-            if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) return probe.radius
-            val res = v.resources
-            for (pkg in listOf(PLUGIN, SYSTEM_UI, v.context.packageName)) {
-                val id = res.getIdentifier("notification_item_bg_radius", "dimen", pkg)
-                if (id != 0) {
-                    val value = runCatching { res.getDimension(id) }.getOrDefault(0f)
-                    if (value.isFinite() && value > 0f) return value
-                }
-            }
-            return 0f
-        }
-    }
-
-    /**
-     * Host-side hook in `com.android.systemui`: intercepts `FocusNotificationGlassCustomBgEffect.apply`
-     * and `BloomStrokeRenderEffectApplier$LayoutChangeListener.onLayoutChange` directly, mutating
-     * `State.shader` in-place with zero global `RuntimeShader` hooks.
-     */
     fun installHost(loader: ClassLoader, rowClass: Class<*>) {
         if (hostInstalled) return
         hostInstalled = true
@@ -256,7 +185,6 @@ internal object SystemUiFocusNotificationCorners {
             patched = patched.replace(STOCK_ALPHA, CRISP_ALPHA)
         }
         if (patched == raw) return null
-        // Pre-validate shader compilation once so we never crash on an unexpected ROM SkSL variant.
         return runCatching {
             RuntimeShader(patched)
             patchedBloomSource = patched
@@ -357,46 +285,14 @@ internal object SystemUiFocusNotificationCorners {
         return SystemUiMaterial.fittedRadius(w, h, rawR * scale)
     }
 
-    /** Plugin-side fallback hook in `miui.systemui.plugin` for `miui_flashlight` focus views. */
-    fun install(loader: ClassLoader, handles: MutableList<XC_MethodHook.Unhook>) {
-        for (className in listOf(
-            "miui.systemui.notification.focus.moduleV3.ModuleBackgroundViewHolder",
-            "miui.systemui.notification.focus.moduleV3.ModuleTinyBackgroundViewHolder",
-        )) {
-            runCatching {
-                val holder = Class.forName(className, false, loader)
-                val bind = holder.declaredMethods.firstOrNull {
-                    it.name == "bind" &&
-                        it.parameterCount == 2 &&
-                        it.parameterTypes[1] == StatusBarNotification::class.java
-                } ?: return@runCatching
-                val getView = holder.getMethod("getView")
-                handles += XposedBridge.hookMethod(bind, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.hasThrowable()) return
-                        val sbn = p.args[1] as? StatusBarNotification ?: return
-                        if (!isFlashlight(sbn)) return
-                        val view = runCatching { getView.invoke(p.thisObject) as? View }.getOrNull() ?: return
-                        if (Looper.myLooper() == Looper.getMainLooper()) applyWithCard(view)
-                        else main.post { applyWithCard(view) }
-                    }
-                })
-            }.onFailure {
-                SystemUiGlass.diagnostic("$className focus background unavailable: ${it.message}")
-            }
-        }
-    }
-
     fun refresh() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { refresh() }
             return
         }
-        boundViews.entries.toList().forEach { (view, binding) -> apply(view, binding) }
         bloomRows.keys.toList().forEach { row ->
             if (!row.isAttachedToWindow) return@forEach
             syncBloomRow(row, row.context)
-            // Force reapply even when shader wasn't swapped (e.g., slider percent changed).
             val entry = bloomRows[row] ?: return@forEach
             val w = row.width.toFloat()
             val h = row.height.toFloat()
@@ -418,80 +314,6 @@ internal object SystemUiFocusNotificationCorners {
                 row.invalidateOutline()
                 row.invalidate()
             }
-        }
-    }
-
-    private fun isFlashlight(sbn: StatusBarNotification): Boolean {
-        val param = sbn.notification?.extras?.getString("miui.focus.param") ?: return false
-        return param.contains(FLASHLIGHT)
-    }
-
-    private fun applyWithCard(view: View) {
-        val bgId = view.resources.getIdentifier("focus_notify_bg_image", "id", PLUGIN)
-        val bgImage = if (bgId != 0) view.findViewById<View>(bgId) else null
-        if (bgImage != null && bgImage !== view) {
-            bindTarget(bgImage)
-        }
-        bindTarget(view)
-        var parent = view.parent
-        var depth = 0
-        while (depth++ < 8) {
-            val node = parent as? View ?: break
-            val name = if (node.id == View.NO_ID) null
-            else runCatching { node.resources.getResourceEntryName(node.id) }.getOrNull()
-            if (name == "focus_container") {
-                bindTarget(node)
-                return
-            }
-            parent = node.parent
-        }
-    }
-
-    private fun bindTarget(view: View) {
-        val binding = boundViews.getOrPut(view) { CornerBinding(view) }
-        apply(view, binding)
-    }
-
-    private fun apply(view: View, binding: CornerBinding) {
-        val config = SystemUiGlass.config
-        val enabled = config?.enabled == true && config.systemUiShadeContinuousCorners
-        if (enabled) {
-            val bg = view.background
-            if (bg is GradientDrawable) {
-                runCatching { (bg.mutate() as? GradientDrawable)?.setCornerRadius(0f) }
-            }
-            if (!binding.active) {
-                if (view.outlineProvider !== binding.provider) {
-                    binding.nativeOutline = view.outlineProvider
-                }
-                binding.nativeClip = view.clipToOutline
-                binding.active = true
-            }
-            if (!binding.attached) {
-                view.addOnLayoutChangeListener(binding.layoutListener)
-                binding.attached = true
-            }
-            binding.glasmio = config!!.systemUiGlasmioCurve
-            binding.scale = (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
-            if (view.outlineProvider !== binding.provider) {
-                binding.nativeOutline = view.outlineProvider
-                view.outlineProvider = binding.provider
-            }
-            view.clipToOutline = true
-            view.invalidateOutline()
-            view.invalidate()
-        } else if (binding.active) {
-            binding.active = false
-            if (binding.attached) {
-                view.removeOnLayoutChangeListener(binding.layoutListener)
-                binding.attached = false
-            }
-            if (view.outlineProvider === binding.provider) {
-                view.outlineProvider = binding.nativeOutline
-            }
-            view.clipToOutline = binding.nativeClip
-            view.invalidateOutline()
-            view.invalidate()
         }
     }
 }

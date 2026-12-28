@@ -61,14 +61,10 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 val w = view.width.toFloat()
                 val h = view.height.toFloat()
                 if (w <= 0f || h <= 0f) return
+                // Invoke nativeOutline first so updateExpandViewBlur$1$1 can still sync
+                // RenderNode.setPosition, but never leave a 0-radius 90° square clip on the view.
                 probe.setEmpty()
                 runCatching { nativeOutline?.getOutline(view, probe) }
-                // Preserve flat zero-radius outlines from updateExpandViewBlur (which also calls
-                // RenderNode.setPosition and delegates outer rounding to DynamicIslandContentView).
-                if (!probe.isEmpty && probe.radius == 0f) {
-                    outline.set(probe)
-                    return
-                }
                 val radius = readFittedRadius(view)
                 if (radius <= 0f) {
                     if (!probe.isEmpty) outline.set(probe)
@@ -234,7 +230,9 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
         val radius = surface.readFittedRadius(view)
         if (SystemUiNativePathGlass.hasToken(view)) {
             if (radius > 0f && view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0) {
-                runCatching { SystemUiNativePathGlass.update(view, radiusOverride = radius) }
+                runCatching {
+                    SystemUiNativePathGlass.update(view, radiusOverride = radius, clipBoundsPath = true)
+                }
             }
             if (SystemUiNativePathGlass.hasLayer(view)) {
                 // PATH_MODE is active (MiViewBlurMode=0); safe to clip children with Glasmio path.

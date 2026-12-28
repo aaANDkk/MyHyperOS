@@ -103,21 +103,22 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.5 更新内容
-            - **彻底修复超级岛展开手电筒大卡片纯圆角与材质退化**：
-              - 新增拦截超级岛外层裁剪容器 `IslandPropertyUpdater$updateContainer$1`、`FakeViewAnimator$updateFakeViewState$1`、`DynamicIslandContentFakeView$updateOutline$1` 的 `getOutline`，将 `island_radius` 展开态纯圆角 `Outline.setRoundRect` 替换为 Glasmio G2 连续曲率轮廓（收起态胶囊自动零开销透传）
-              - 修复 `SystemUiIslandExpanded` 先行替换 Path Outline 导致 `SystemUiNativePathGlass` 读取矩形失败、`MiGlass` 退化为平灰模糊的问题：改为保持矩形 Outline 直至 `MiDrawGlassPath`（`PATH_MODE`）成功接管，同时兼容 `updateExpandViewBlur` 的 `RenderNode.setPosition`，完整恢复展开卡片的原生液态玻璃质感与 Glasmio G2 连续圆角
-            - **彻底升级通知中心黑色手电筒焦点通知圆角与边缘锐度**：
-              - 彻底移除全局 `RuntimeShader.setFloatUniform` Hook，改为直接在 `FocusNotificationGlassCustomBgEffect.apply` 与 `BloomStrokeRenderEffectApplier$LayoutChangeListener.onLayoutChange` 中通过 `row.getTag(bloom_stroke_state)` 精准更新 `State.shader`（零全局开销）
-              - 将 `bloom_stroke.sksl` 升级为完全同款 `GlasmioCorner` G2 多项式与平滑肩部混合（`axisMix`），同时将外缘透明羽化由 ~5px 发虚灰边收紧为锐利 1px 抗锯齿边缘，完整保留 HyperOS 4 原生手电筒顶部柔光，并精确跟随通知圆角比例滑条实时缩放
-            - **保持既有修复与主题破解代码原样未动**
+            ### v1.5.6 更新内容
+            - **彻底消除超级岛展开大卡片四角的白色 90° 直角空白**：
+              - 在 `SystemUiNativePathGlass` 新增可选几何边界裁剪开关（仅超级岛展开卡片启用，控制中心与通知栏完全不受影响），先 `canvas.clipPath(path)` 约束硬件背景采样再执行亚像素边缘抗锯齿；同时 `SystemUiIslandExpanded` 不再在 `updateExpandViewBlur` 回调时回退到 0 半径方框 Outline，彻底消除四角白底漏出
+              - 清理 `SystemUiFocusNotificationCorners` 中已确认无效的旧版插件侧 `ModuleBackgroundViewHolder` 兜底钩子与死代码，进一步精简 SystemUI 负载
+            - **新增「系统设置（`com.android.settings`）」作用域与专属页面**：
+              - **Qure G2 连续曲率设置图标美化**：全量内置 50 枚 2x 超采样无损 WebP 图标（仅 ~72 KB），通过 `ResourcesImpl.loadDrawable` + `O(1) SparseArray` 轻量拦截，**自动识别手机与平板（`miui.os.Build.IS_TABLET` / `ro.build.characteristics`）** 并在平板端自动切换横屏平板版「我的设备」图标（`ic_my_device_pad`）
+              - **首页加入 Google 入口**：参考 [ReChronoRain/HyperCeiler](https://github.com/ReChronoRain/HyperCeiler) 拦截 `MiuiSettings.updateHeaderList` 调用 `AddGoogleSettingsHeaders`（内置去重防重复），并自动套用 Qure G2 美化 Google 图标
+              - 支持页面内一键 Root 重启系统设置即时生效
 
             ### LSPosed 作用域提示
-            - 新增融合设备中心圆角需在 LSPosed 中勾选 **设备互联服务（`com.milink.service`）**（模块已写入推荐作用域列表，更新后可一键自动勾选并重启系统界面）
+            - 新增系统设置美化与 Google 入口需在 LSPosed 中勾选 **设置（`com.android.settings`）**（已写入推荐作用域列表，更新后可一键自动勾选并重启设置）
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
             - [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier)（原作者 **AritxOnly**，GPL-3.0）
+            - [ReChronoRain/HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（AGPL-3.0，系统设置 Google 入口与设备形态识别参考）
             - [1812z/APPLock-R](https://github.com/1812z/APPLock-R) & Mufanc / AppLock
             - [PersonalizeHyperTheme](https://github.com/tangjin2580/PersonalizeHyperTheme) / HyperOS 主题破解（GPL-3.0）
           files: ${{ steps.apk.outputs.apk_path }}

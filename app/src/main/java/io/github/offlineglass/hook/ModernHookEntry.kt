@@ -60,6 +60,12 @@ class ModernHookEntry : XposedModule() {
                 param.classLoader,
             )
         }.onFailure { XposedBridge.log("MyHyperOS theme-crack package entry failed: $it") }
+        if (param.packageName == io.github.offlineglass.hook.settings.SystemSettingsConfig.PACKAGE_NAME) {
+            runCatching {
+                io.github.offlineglass.hook.settings.SystemSettingsHook.install(this, param.classLoader)
+            }.onFailure { XposedBridge.log("MyHyperOS SystemSettings hook failed: $it") }
+            return
+        }
         val input = XC_LoadPackage.LoadPackageParam().apply {
             packageName = param.packageName
             processName = this@ModernHookEntry.processName

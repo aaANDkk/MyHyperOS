@@ -1,0 +1,66 @@
+package io.github.offlineglass.hook.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.github.offlineglass.config.ModernSettingsBridge
+
+/** Configuration contract for HyperOS System Settings (`com.android.settings`) hooks. */
+object SystemSettingsConfig {
+    const val PACKAGE_NAME = "com.android.settings"
+    const val PREFS_NAME = "system_settings_enhancements"
+    const val KEY_ENABLED = "enabled"
+    const val KEY_ICON_BEAUTIFY = "icon_beautify"
+    const val KEY_GOOGLE_ENTRY = "google_entry"
+
+    const val DEFAULT_ENABLED = true
+    const val DEFAULT_ICON_BEAUTIFY = true
+    const val DEFAULT_GOOGLE_ENTRY = true
+
+    /**
+     * Detects HyperOS/MIUI tablet vs phone using `miui.os.Build.IS_TABLET` with
+     * `ro.build.characteristics` fallback (matching HyperCeiler's DeviceHelper.Miui.isPad).
+     */
+    fun isTabletDevice(): Boolean {
+        runCatching {
+            val buildCls = Class.forName("miui.os.Build")
+            val field = buildCls.getField("IS_TABLET")
+            if (field.getBoolean(null)) return true
+        }
+        return runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            val get = sp.getMethod("get", String::class.java, String::class.java)
+            val characteristics = (get.invoke(null, "ro.build.characteristics", "") as? String).orEmpty()
+            characteristics.contains("tablet", ignoreCase = true)
+        }.getOrDefault(false)
+    }
+}
+
+data class SystemSettingsPrefs(
+    val enabled: Boolean = SystemSettingsConfig.DEFAULT_ENABLED,
+    val iconBeautify: Boolean = SystemSettingsConfig.DEFAULT_ICON_BEAUTIFY,
+    val googleEntry: Boolean = SystemSettingsConfig.DEFAULT_GOOGLE_ENTRY,
+)
+
+object SystemSettingsStore {
+    fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(SystemSettingsConfig.PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun load(context: Context): SystemSettingsPrefs {
+        val p = prefs(context)
+        return SystemSettingsPrefs(
+            enabled = p.getBoolean(SystemSettingsConfig.KEY_ENABLED, SystemSettingsConfig.DEFAULT_ENABLED),
+            iconBeautify = p.getBoolean(SystemSettingsConfig.KEY_ICON_BEAUTIFY, SystemSettingsConfig.DEFAULT_ICON_BEAUTIFY),
+            googleEntry = p.getBoolean(SystemSettingsConfig.KEY_GOOGLE_ENTRY, SystemSettingsConfig.DEFAULT_GOOGLE_ENTRY),
+        )
+    }
+
+    fun save(context: Context, value: SystemSettingsPrefs) {
+        val p = prefs(context)
+        p.edit()
+            .putBoolean(SystemSettingsConfig.KEY_ENABLED, value.enabled)
+            .putBoolean(SystemSettingsConfig.KEY_ICON_BEAUTIFY, value.iconBeautify)
+            .putBoolean(SystemSettingsConfig.KEY_GOOGLE_ENTRY, value.googleEntry)
+            .apply()
+        ModernSettingsBridge.publishSystemSettings(p)
+    }
+}

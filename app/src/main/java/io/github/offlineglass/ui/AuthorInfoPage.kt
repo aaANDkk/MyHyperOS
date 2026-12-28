@@ -48,6 +48,12 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
         )
         InfoLinkCard(
             miuix,
+            "上游项目 · HyperCeiler (GitHub)",
+            "参考 ReChronoRain/HyperCeiler（AGPL-3.0）系统设置 Google 入口与平板/手机识别思路。",
+            { uriHandler.openUri(HYPERCEILER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
             "MyHyperOS · GitHub",
             "融合 LiquidTab 与 HyperModifier 精简定制的个人 HyperOS 美化模块，保持干净与官方原生材质。",
             { uriHandler.openUri(MYHYPEROS_GITHUB_URL) },
