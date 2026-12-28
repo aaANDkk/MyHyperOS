@@ -175,7 +175,7 @@ object LocalSettings {
                 sidebarGlassRefractionRangeDp = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
                     sidebarGlassRefractionRange(p) else value.sidebarGlassRefractionRangeDp,
                 sidebarGlassRefractionStrengthPercent = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
-                    sidebarGlassRefractionStrength(p, configFor(context, DESKTOP_WIDGET_SETTINGS_PACKAGE).homeGlassRefractionPercent)
+                    sidebarGlassRefractionStrength(p)
                     else value.sidebarGlassRefractionStrengthPercent,
                 blurRadius = if (independentMaterial) value.blurRadius else global.blurRadius,
                 cornerRadiusPercent = 50f,
@@ -274,18 +274,13 @@ object LocalSettings {
             outlineEnabled = if (systemUi) config.outlineEnabled else outlineEnabled,
         ).normalized(canonicalPackage)
         if (canonicalPackage == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE) {
-            val desktop = configFor(context, DESKTOP_WIDGET_SETTINGS_PACKAGE)
-            return resolved.withDesktopWidgetAppearance(desktop, mirrorGlasmio = false)
-                .copy(assistantWidgetTintPercent = p.assistantWidgetTintPercent(),
-                    // Only the sidebar still uses the legacy specular light. Preserve its
-                    // last setting without feeding it back into Home or widget shaders.
-                    sidebarLegacyHighlightPercent = if (p.getBoolean(overrideKey(DESKTOP_WIDGET_SETTINGS_PACKAGE), false))
-                        p.getFloat(appPrefix(DESKTOP_WIDGET_SETTINGS_PACKAGE) + ConfigContract.KEY_HOME_GLASS_HIGHLIGHT_STRENGTH, 100f)
-                    else 100f,
-                    sidebarGlasmio = p.getBoolean(SidebarGlassSettings.GLASMIO, false),
-                    sidebarGlassBlurDp = sidebarGlassBlur(p),
-                    sidebarGlassRefractionRangeDp = sidebarGlassRefractionRange(p),
-                    sidebarGlassRefractionStrengthPercent = sidebarGlassRefractionStrength(p, desktop.homeGlassRefractionPercent))
+            return resolved.copy(
+                assistantWidgetTintPercent = p.assistantWidgetTintPercent(),
+                sidebarGlasmio = p.getBoolean(SidebarGlassSettings.GLASMIO, false),
+                sidebarGlassBlurDp = sidebarGlassBlur(p),
+                sidebarGlassRefractionRangeDp = sidebarGlassRefractionRange(p),
+                sidebarGlassRefractionStrengthPercent = sidebarGlassRefractionStrength(p),
+            )
         }
         return resolved
     }
@@ -499,43 +494,13 @@ object LocalSettings {
         putFloat(SidebarGlassSettings.REFRACTION_RANGE, SidebarGlassSettings.refraction(dp))
     }
 
-    private fun sidebarGlassRefractionStrength(p: SharedPreferences, desktopPercent: Float): Float =
-        SidebarGlassSettings.strength(p.getFloat(SidebarGlassSettings.REFRACTION_STRENGTH, desktopPercent))
+    private fun sidebarGlassRefractionStrength(p: SharedPreferences): Float =
+        SidebarGlassSettings.strength(
+            p.getFloat(SidebarGlassSettings.REFRACTION_STRENGTH, SidebarGlassSettings.DEFAULT_REFRACTION_STRENGTH),
+        )
 
     fun setSidebarGlassRefractionStrength(context: Context, percent: Float) = edit(context) {
         putFloat(SidebarGlassSettings.REFRACTION_STRENGTH, SidebarGlassSettings.strength(percent))
-    }
-
-    fun setHomeDockGeometry(context: Context, margin: Float? = null, height: Float? = null) = editHomeConfig(context) { prefix ->
-        if (margin != null) {
-            putFloat(prefix + ConfigContract.KEY_HOME_DOCK_MARGIN_PERCENT,
-                if (margin.isFinite()) margin.coerceIn(0f, 100f) else 100f)
-        }
-        if (height != null) {
-            putFloat(prefix + ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT,
-                if (height.isFinite()) height.coerceIn(75f, 130f) else 100f)
-        }
-    }
-
-    fun setHomeGlassOptics(context: Context, widgetTint: Float? = null, blurRadius: Float? = null) =
-        editHomeConfig(context) { prefix ->
-            widgetTint?.takeIf(Float::isFinite)?.let {
-                putFloat(prefix + ConfigContract.KEY_HOME_WIDGET_TINT_STRENGTH, it.coerceIn(0f, 100f))
-            }
-            blurRadius?.takeIf(Float::isFinite)?.let {
-                putFloat(prefix + ConfigContract.KEY_HOME_GLASS_BLUR_RADIUS, it.coerceIn(0f, 16f))
-            }
-        }
-
-    private fun editHomeConfig(context: Context, change: SharedPreferences.Editor.(String) -> Unit) = edit(context) {
-        val target = "com.miui.home"
-        val prefix = appPrefix(target)
-        val overridePreference = overrideKey(target)
-        if (!prefs(context).getBoolean(overridePreference, false)) {
-            writeConfig(prefix, configFor(context, target))
-            putBoolean(overridePreference, true)
-        }
-        change(prefix)
     }
 
     /** Publishes the current complete configuration as one apply revision. */
@@ -922,7 +887,6 @@ object LocalSettings {
             }
 
     fun publishConfig(context: Context, packageName: String) {
-        if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.publish(context)
         val spec = AppCatalog.forPackage(packageName) ?: return
         val targets = buildList {
             add(spec.packageName)
@@ -977,10 +941,7 @@ object LocalSettings {
     private fun defaultsFor(packageName: String, global: GlassConfig): GlassConfig {
         val spec = AppCatalog.forPackage(packageName)
         val canonicalPackage = spec?.packageName ?: packageName
-        val material = global.materialDefaultsFor(canonicalPackage).let {
-            if (canonicalPackage == "com.miui.home") it.copy(homeGlassTintOpacity = 8f, homeGlassBlurRadius = 0f)
-            else it
-        }
+        val material = global.materialDefaultsFor(canonicalPackage)
         if (spec == null) return material
         return material.copy(
             iconOnly = spec.defaultIconOnly || global.iconOnly,

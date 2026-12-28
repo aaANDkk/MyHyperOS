@@ -9,8 +9,6 @@ import io.github.offlineglass.config.GlassMaterialMode
 import io.github.offlineglass.config.materialDefaultsFor
 import io.github.offlineglass.config.withStoredSystemUiSettings
 import io.github.offlineglass.config.SystemNavigationMode
-import io.github.offlineglass.config.DESKTOP_WIDGET_SETTINGS_PACKAGE
-import io.github.offlineglass.config.withDesktopWidgetAppearance
 import io.github.offlineglass.config.assistantDesktopScalePercent
 import io.github.offlineglass.config.assistantBackdropBlurPercent
 import io.github.offlineglass.config.assistantWidgetTintPercent

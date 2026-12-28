@@ -34,24 +34,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up Flutter (for impellerc shader compiler)
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Locate Flutter shader tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          flutter precache --universal --no-web --no-ios --no-macos --no-windows --no-fuchsia
-          IMPELLERC=$(find "$FLUTTER_ROOT/bin/cache/artifacts/engine" -name "impellerc" -type f | head -n 1)
-          test -n "$IMPELLERC"
-          TOOLS_DIR=$(dirname "$IMPELLERC")
-          test -d "$TOOLS_DIR/shader_lib"
-          echo "FLUTTER_SHADER_TOOLS=$TOOLS_DIR" >> "$GITHUB_ENV"
-          ls -la "$TOOLS_DIR/impellerc" "$TOOLS_DIR/shader_lib"
-
       - name: Prepare Android SDK
         shell: bash
         run: |
@@ -61,8 +43,6 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" --install "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Decode optional release keystore
         shell: bash
@@ -123,15 +103,17 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.4.0 更新内容
-            - **彻底修复系统桌面 Glasmio G2 连续圆角**：重构 `resolve_native_contour` 引擎解析逻辑，移除对 `SkPath::~SkPath`、`SkPath::Polygon`、`DlPath` 与 `DlDispatcherBase::clipPath` 的 35 条刚性指令偏移校验，改为结构化 ABI 校验（自动适配 `x0`/`x8` 返回约定与动态 `DlPath` 偏移），让大文件夹与小组件在 HyperOS 4 引擎上真正启用 64 段 Glasmio G2 连续圆角路径而非退回系统原版圆角；同步放宽 `ClipRRectLayer`/`ClipRSuperellipseLayer` 入口校验并新增桌面状态诊断回执
-            - **彻底修复 2×1 小组件圆角不生效**：针对无原生毛玻璃、走 `needsCompositing = false` 不生成 `ClipLayer` 的 2×1 / 4×1 / 2×2 / 4×2 桌面小组件，在 `mi_home_prepare_clip` 新增精准几何过滤分支（严格排除 1×1 图标、胶囊搜索栏、Dock 底栏与最近任务），完整生效小组件圆角缩放与 Glasmio G2 连续曲率，并继续完全兼容 HyperLight
-            - **新增「统一焦点通知和媒体通知取色」（系统界面）**：事件驱动拦截 `FocusNotification*Effect`、`MediaViewBlur*Effect` 与 `MediaViewGlassEffect`，将焦点通知与媒体通知的液态玻璃参数及模糊混色与普通通知完全统一（自定义彩色背景的焦点卡片保持原样；零轮询、零每帧开销）
-            - **重构「系统框架」入口与极简系统组件列表**：将「后台保活 (APPLock-R)」收归至「系统框架」条目下（采用系统框架图标，方便后续扩展），并将「小米系统组件」4 项副标题统一精简为单行包名
+            ### v1.5.0 更新内容
+            - **新增「HyperOS 主题破解」**：统一开关位于「系统框架」页面，独立于所有圆角开关；覆盖系统框架 DRM、主题壁纸购买/大图标授权、智能助理付费小组件和系统桌面付费小组件（共 4 个作用域）
+            - **移除系统桌面圆角/玻璃 hook 及管理端桌面入口**：清理桌面 native 构建与全部桌面 Glasmio 适配，只保留主题破解中的桌面付费小组件 hook
+            - **修复超级岛音乐封面圆角**：超级岛收起态/展开态的音乐封面改用胶囊岛图片工厂与连续圆角裁剪；修复原构造方法 hook 未命中的问题
+            - **修复控制中心展开媒体大卡封面圆角**：补齐 MiPlay 详情头部 `cover/coverParent` 处理，并允许媒体卡在二级面板中继续使用连续圆角
+            - **修复手电筒焦点通知圆角**：仅匹配 `miui_flashlight` 焦点通知，在背景模块绑定时替换其系统圆角，不轮询、不遍历视图树、不改其它焦点通知或取色
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
             - [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier)（原作者 **AritxOnly**，GPL-3.0）
             - [1812z/APPLock-R](https://github.com/1812z/APPLock-R) & Mufanc / AppLock
+            - [PersonalizeHyperTheme](https://github.com/tangjin2580/PersonalizeHyperTheme) / HyperOS 主题破解（GPL-3.0）
           files: ${{ steps.apk.outputs.apk_path }}
           make_latest: true

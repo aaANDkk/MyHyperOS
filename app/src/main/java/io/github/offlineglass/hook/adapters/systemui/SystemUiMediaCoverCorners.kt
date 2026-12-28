@@ -94,7 +94,7 @@ internal object SystemUiMediaCoverCorners {
             SystemUiGlass.diagnostic("notification media album cover corners installed")
         }.onFailure { SystemUiGlass.diagnostic("notification media cover corners unavailable: ${it.message}") }
 
-        // 2. Super Island expanded big music card album cover
+        // 2. Super Island media holder (collapsed and expanded music covers)
         runCatching {
             val holderClass = Class.forName(
                 "com.android.systemui.statusbar.notification.mediaisland.MiuiIslandMediaViewHolder",
@@ -105,26 +105,93 @@ internal object SystemUiMediaCoverCorners {
                     (f.name.contains("album", ignoreCase = true) || f.name.contains("cover", ignoreCase = true))
             }.onEach { it.isAccessible = true }
             val rootFields = holderClass.declaredFields.filter { f ->
-                ViewGroup::class.java.isAssignableFrom(f.type) &&
-                    (f.name.equals("player", ignoreCase = true) || f.name.contains("root", ignoreCase = true) || f.name.contains("container", ignoreCase = true))
+                f.name.equals("player", ignoreCase = true) ||
+                    (ViewGroup::class.java.isAssignableFrom(f.type) &&
+                        (f.name.contains("root", ignoreCase = true) || f.name.contains("container", ignoreCase = true)))
             }.onEach { it.isAccessible = true }
+
+            fun bindHolder(holder: Any) {
+                albumFields.forEach { f ->
+                    (runCatching { f.get(holder) as? View }.getOrNull())?.let(::bindTargetView)
+                }
+                rootFields.forEach { f ->
+                    (runCatching { f.get(holder) as? ViewGroup }.getOrNull())?.let(::bindIslandRoot)
+                }
+            }
 
             XposedBridge.hookAllConstructors(holderClass, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (p.hasThrowable()) return
                     val holder = p.thisObject ?: return
-                    main.post {
-                        albumFields.forEach { f ->
-                            (runCatching { f.get(holder) as? View }.getOrNull())?.let(::bindTargetView)
-                        }
-                        rootFields.forEach { f ->
-                            (runCatching { f.get(holder) as? ViewGroup }.getOrNull())?.let(::bindIslandRoot)
-                        }
-                    }
+                    main.post { bindHolder(holder) }
                 }
             })
-            SystemUiGlass.diagnostic("super island media album cover corners installed")
+            // This holder has no declared constructor in current HyperOS; the factory
+            // allocates it and calls Object.<init> directly. Hook the factory as well.
+            val companion = Class.forName(
+                "com.android.systemui.statusbar.notification.mediaisland.MiuiIslandMediaViewHolder\$Companion",
+                false,
+                loader,
+            )
+            val create = companion.declaredMethods.firstOrNull {
+                it.name == "create" && holderClass.isAssignableFrom(it.returnType)
+            }
+            if (create != null) {
+                XposedBridge.hookMethod(create, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable()) return
+                        val holder = p.result ?: return
+                        main.post { bindHolder(holder) }
+                    }
+                })
+            }
+            SystemUiGlass.diagnostic("super island media album cover corners installed (factory=${create != null})")
         }.onFailure { SystemUiGlass.diagnostic("super island media holder unavailable: ${it.message}") }
+    }
+
+    /**
+     * Plugin-side covers: the dynamic-island album image and the MiPlay detail
+     * header opened by tapping the Control Center media player.
+     */
+    fun installPlugin(loader: ClassLoader, handles: MutableList<XC_MethodHook.Unhook>) {
+        runCatching {
+            val holder = Class.forName(
+                "miui.systemui.dynamicisland.module.IslandIconViewHolder",
+                false,
+                loader,
+            )
+            val setFix = holder.declaredMethods.firstOrNull {
+                it.name == "setFixIcon" && it.parameterCount == 1
+            } ?: return@runCatching
+            val fixIcon = holder.getDeclaredField("fixIcon").apply { isAccessible = true }
+            handles += XposedBridge.hookMethod(setFix, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (p.hasThrowable()) return
+                    val view = runCatching { fixIcon.get(p.thisObject) as? View }.getOrNull() ?: return
+                    main.post { bindTargetView(view) }
+                }
+            })
+            SystemUiGlass.diagnostic("island music/icon corners installed")
+        }.onFailure { SystemUiGlass.diagnostic("island icon corners unavailable: ${it.message}") }
+
+        runCatching {
+            val header = Class.forName("com.android.systemui.QSControlMiPlayDetailHeader", false, loader)
+            val cover = header.getDeclaredField("cover").apply { isAccessible = true }
+            val coverParent = header.getDeclaredField("coverParent").apply { isAccessible = true }
+            val initUI = SystemUiMemberContract.unique(header, "initUI", Void.TYPE)
+            handles += XposedBridge.hookMethod(initUI, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (p.hasThrowable()) return
+                    val views = listOf(
+                        runCatching { cover.get(p.thisObject) as? View }.getOrNull(),
+                        runCatching { coverParent.get(p.thisObject) as? View }.getOrNull(),
+                    )
+                    val bind = { views.forEach { it?.let(::bindTargetView) } }
+                    if (Looper.myLooper() == Looper.getMainLooper()) bind() else main.post { bind() }
+                }
+            })
+            SystemUiGlass.diagnostic("MiPlay detail header cover corners installed")
+        }.onFailure { SystemUiGlass.diagnostic("MiPlay detail header cover corners unavailable: ${it.message}") }
     }
 
     /** Called when Super Island expanded big card updates its background/layout. */

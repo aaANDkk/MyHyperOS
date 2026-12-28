@@ -3,6 +3,8 @@ com.android.systemui
 miui.systemui.plugin
 com.miui.home
 com.miui.securitycenter
+com.android.thememanager
+com.miui.personalassistant
 com.google.android.youtube
 com.taobao.idlefish
 com.sankuai.meituan

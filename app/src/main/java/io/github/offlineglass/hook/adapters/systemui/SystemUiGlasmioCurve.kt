@@ -1,12 +1,12 @@
 package io.github.offlineglass.hook.adapters.systemui
 
 import android.graphics.Path
-import io.github.offlineglass.hook.DesktopGlasmioCorner
+import io.github.offlineglass.hook.GlasmioCorner
 
 /** Shared by panel clips, MiDrawGlassPath, shadows and the layout editors. */
 internal object SystemUiGlasmioCurve {
-    private const val STEPS = DesktopGlasmioCorner.STEPS
-    private const val REACH = DesktopGlasmioCorner.REACH
+    private const val STEPS = GlasmioCorner.STEPS
+    private const val REACH = GlasmioCorner.REACH
 
     // The field is scale invariant. Most rows share one full shoulder, even
     // when the radius changes. Keep a bounded set for truncated ends as well.
@@ -18,7 +18,7 @@ internal object SystemUiGlasmioCurve {
     }
 
     private class Cache {
-        private val solver = DesktopGlasmioCorner()
+        private val solver = GlasmioCorner()
         private val entries = Array(6) { Quadrant() }
         private var next = 0
 

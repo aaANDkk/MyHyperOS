@@ -99,7 +99,7 @@ internal fun SystemFrameworkSettingsPage(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "首次勾选「系统框架」后需重启设备生效；以下功能均采用轻量事件驱动钩子，关闭时零开销。",
+                        "首次勾选「系统框架」后需重启设备生效；以下功能均采用轻量钩子，关闭时直接放行原生逻辑。",
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -120,6 +120,9 @@ internal fun SystemFrameworkSettingsPage(
                     onClick = onOpenAppLockR,
                 )
             }
+        }
+        item(key = "sysfw_theme_crack") {
+            SystemFrameworkThemeCrackCard()
         }
     }
 }

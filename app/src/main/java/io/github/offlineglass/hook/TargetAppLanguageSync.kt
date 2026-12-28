@@ -41,7 +41,7 @@ internal object TargetAppLanguageSync {
     @Synchronized
     fun apply(context: Context, packageName: String, config: GlassConfig, supportsEnglish: Boolean) {
         if (context.packageName != packageName) return
-        if (packageName in setOf("com.android.systemui", "com.miui.home", "com.miui.securitycenter",
+        if (packageName in setOf("com.android.systemui", "com.miui.securitycenter",
                 "com.miui.personalassistant")) return
         val tag = when {
             !config.enabled -> null

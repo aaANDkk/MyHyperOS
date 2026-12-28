@@ -24,9 +24,6 @@ class ModernHookEntry : XposedModule() {
             XiaomiSystemTargets.isAvailable("com.miui.securitycenter")) {
             io.github.offlineglass.hook.adapters.securitycenter.SidebarGlass.installAtAttach()
         }
-        if (processName == "com.miui.home" && XiaomiSystemTargets.isAvailable(processName)) runCatching {
-            io.github.offlineglass.hook.adapters.mi_home.HomeLspBootstrap.installProcess(processName)
-        }.onFailure { XposedBridge.log("MyHyperOS launcher process entry failed: $it") }
         android.util.Log.i("MyHyperOSModern", "api=$apiVersion framework=$frameworkName process=$processName")
     }
 
@@ -34,18 +31,35 @@ class ModernHookEntry : XposedModule() {
         runCatching {
             AppLockRHook.install(this, param)
         }.onFailure { XposedBridge.log("MyHyperOS APPLock-R system_server entry failed: $it") }
+        runCatching {
+            io.github.offlineglass.hook.themecrack.ThemeCrackHook.installSystemServer(this, param.classLoader)
+        }.onFailure { XposedBridge.log("MyHyperOS theme-crack system_server entry failed: $it") }
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
         runCatching {
             com.aritxonly.myhypermodifier.HyperModifierEntry.onPackageLoaded(this, param)
         }.onFailure { XposedBridge.log("MyHyperOS HyperModifier early hook failed: $it") }
+        runCatching {
+            io.github.offlineglass.hook.themecrack.ThemeCrackHook.installForPackage(
+                this,
+                param.packageName,
+                param.defaultClassLoader,
+            )
+        }.onFailure { XposedBridge.log("MyHyperOS theme-crack early entry failed: $it") }
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
         runCatching {
             com.aritxonly.myhypermodifier.HyperModifierEntry.onPackageReady(this, param)
         }.onFailure { XposedBridge.log("MyHyperOS HyperModifier ready hook failed: $it") }
+        runCatching {
+            io.github.offlineglass.hook.themecrack.ThemeCrackHook.installForPackage(
+                this,
+                param.packageName,
+                param.classLoader,
+            )
+        }.onFailure { XposedBridge.log("MyHyperOS theme-crack package entry failed: $it") }
         val input = XC_LoadPackage.LoadPackageParam().apply {
             packageName = param.packageName
             processName = this@ModernHookEntry.processName

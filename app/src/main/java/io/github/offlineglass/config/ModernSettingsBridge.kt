@@ -37,6 +37,23 @@ object ModernSettingsBridge {
         service?.scope?.let { if ("system" in it || "android" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"
 
+    /**
+     * Theme crack spans four hosts. Keep the status explicit in the manager so
+     * the user can see which of the four LSPosed scopes still need ticking.
+     */
+    internal fun themeCrackScopeSummary(): String? = runCatching {
+        service?.scope?.let { scope ->
+            listOf(
+                "系统框架" to (("system" in scope) || ("android" in scope)),
+                "主题壁纸" to ("com.android.thememanager" in scope),
+                "智能助理" to ("com.miui.personalassistant" in scope),
+                "系统桌面" to ("com.miui.home" in scope),
+            ).joinToString(" · ") { (label, granted) ->
+                "$label ${if (granted) "✓" else "✗"}"
+            }
+        }
+    }.getOrNull()
+
     internal fun facebookScopeStatus(): String = runCatching {
         service?.scope?.let { if ("com.facebook.katana" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"
@@ -56,6 +73,9 @@ object ModernSettingsBridge {
                     publish(LocalSettings.exportPreferences(app))
                     publishHyperModifier(com.aritxonly.myhypermodifier.HyperModifierSettingsStore.prefs(app))
                     publishAppLockR(io.github.offlineglass.hook.applockr.AppLockRSettingsStore.prefs(app))
+                    publishThemeCrack(
+                        io.github.offlineglass.hook.themecrack.ThemeCrackSettingsStore.prefs(app),
+                    )
                 }
             }
             override fun onServiceDied(value: XposedService) {
@@ -134,5 +154,28 @@ object ModernSettingsBridge {
             check(edit.commit()) { "APPLock-R remote settings commit failed" }
             Log.i("MyHyperOSModern", "applockr_settings published keys=${snapshot.size}")
         }.onFailure { Log.e("MyHyperOSModern", "applockr_settings publish failed", it) }
+    }
+
+    internal fun publishThemeCrack(prefs: SharedPreferences): Unit = synchronized(mirrorLock) {
+        val current = service ?: return
+        val snapshot = prefs.all
+        runCatching {
+            val remote = current.getRemotePreferences(
+                io.github.offlineglass.hook.themecrack.ThemeCrackConfig.PREFS_NAME,
+            )
+            val edit = remote.edit().clear()
+            snapshot.forEach { (key, value) ->
+                when (value) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            check(edit.commit()) { "Theme crack settings commit failed" }
+            Log.i("MyHyperOSModern", "theme_crack_settings published keys=${snapshot.size}")
+        }.onFailure { Log.e("MyHyperOSModern", "theme_crack_settings publish failed", it) }
     }
 }

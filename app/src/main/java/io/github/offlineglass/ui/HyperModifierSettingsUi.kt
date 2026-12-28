@@ -1,6 +1,5 @@
 package io.github.offlineglass.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,12 +21,7 @@ import com.aritxonly.myhypermodifier.HyperModifierSettingsStore
 import com.aritxonly.myhypermodifier.LockscreenBottomPolicy
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.config.ManagerSettings
-import io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings
 import io.github.offlineglass.targets.TargetSpec
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import io.github.offlineglass.ui.ManagerArrowPreference as ArrowPreference
 import io.github.offlineglass.ui.ManagerStyleCard as MCard
 import io.github.offlineglass.ui.ManagerStyleSwitchPreference as MSwitchPreference
@@ -189,107 +183,6 @@ internal fun SystemUiHyperModifierSection(miuix: Boolean = true) {
                     suffix = " dp",
                     detents = listOf(SliderDetent(13f, "13")),
                 ) { save(prefs.copy(headsUpBottomMarginDp = it)) }
-            }
-        }
-    }
-}
-
-/**
- * Clean corner-only settings page for `com.miui.home` (Launcher).
- * Intentionally excludes Dock layout, Dock corners, menu blur, and native blur parameters
- * so HyperLight can manage those without conflict.
- */
-@Composable
-internal fun LauncherCornerSettingsPage(
-    target: TargetSpec,
-    settings: ManagerSettings,
-    padding: PaddingValues,
-    actions: UiActions,
-    miuix: Boolean = true,
-) {
-    val context = LocalContext.current
-    val config = settings.appConfigs[target.packageName] ?: settings.glass
-    val enabled = settings.appEnabled[target.packageName] != false
-    fun save(value: GlassConfig) = actions.setAppConfig(target.packageName, value)
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        contentPadding = PaddingValues(
-            start = managerInset(),
-            end = managerInset(),
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 16.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            HmCard {
-                HmSwitchItem(
-                    title = "启用桌面圆角优化",
-                    summary = "仅优化大文件夹与桌面小组件的 Glasmio 连续曲率圆角；不改动 Dock 底栏布局与任何模糊参数，可与 HyperLight 配合使用。",
-                    checked = enabled,
-                ) { actions.setAppEnabled(target.packageName, it) }
-            }
-        }
-        item {
-            HmCard {
-                HmSlider(
-                    title = "大文件夹圆角大小\n默认 100%",
-                    value = config.homeLargeFolderRadiusPercent,
-                    range = 0f..200f,
-                    suffix = "%",
-                    detents = listOf(SliderDetent(100f, "100%")),
-                ) { save(config.copy(homeLargeFolderRadiusPercent = it)) }
-                HmSlider(
-                    title = "桌面小组件圆角大小\n默认 100%",
-                    value = config.homeWidgetRadiusPercent,
-                    range = 0f..200f,
-                    suffix = "%",
-                    detents = listOf(SliderDetent(100f, "100%")),
-                ) { save(config.copy(homeWidgetRadiusPercent = it)) }
-            }
-        }
-        item {
-            val statusSummary = remember(enabled, config.homeLargeFolderRadiusPercent, config.homeWidgetRadiusPercent) {
-                runCatching {
-                    val file = java.io.File(context.cacheDir, "mi_home_lsp_status.txt")
-                    if (!file.isFile) "尚未收到桌面进程回执（请重启桌面后查看）"
-                    else {
-                        val raw = file.readText()
-                        val contour = Regex("native_contour=([^\\s]+)").find(raw)?.groupValues?.getOrNull(1)
-                        val clips = Regex("folder_clips=([^\\s]+)").find(raw)?.groupValues?.getOrNull(1)
-                        val wClips = Regex("widget_native_clips=([0-9]+)").find(raw)?.groupValues?.getOrNull(1)
-                        val state = Regex("state=([^\\s]+)").find(raw)?.groupValues?.getOrNull(1) ?: "unknown"
-                        val contourOk = contour?.startsWith("1/") == true
-                        "状态：$state · Glasmio 路径：${if (contourOk) "已激活 ($contour)" else "未激活 (${contour ?: "未知"})"} · 图层追踪：${clips ?: "-"} · 小组件裁切：${wClips ?: "0"}"
-                    }
-                }.getOrDefault("无法读取桌面状态")
-            }
-            HmCard {
-                val restart: () -> Unit = {
-                    GlobalScope.launch(Dispatchers.IO) {
-                        val ok = HomeNativeSettings.reloadLauncher()
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                if (ok) "已请求重启系统桌面" else "未连接到桌面进程，请手动重启桌面",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                }
-                ArrowPreference(
-                    title = "重启系统桌面",
-                    summary = "切换桌面总开关后建议重启桌面生效",
-                    onClick = restart,
-                )
-                io.github.offlineglass.ui.ManagerMiuixText(
-                    statusSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2,
-                    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
             }
         }
     }

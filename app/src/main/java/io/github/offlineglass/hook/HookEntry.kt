@@ -22,10 +22,6 @@ class HookEntry {
             }.onFailure { XposedBridge.log("MyHyperOS sidebar corner hook unavailable: $it") }
             return
         }
-        if (lpparam.packageName == "com.miui.home" && lpparam.processName == "com.miui.home") {
-            io.github.offlineglass.hook.adapters.mi_home.HomeLspBootstrap.install(lpparam)
-            return
-        }
         if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI &&
             lpparam.packageName == "com.android.systemui" && lpparam.processName == lpparam.packageName) {
             io.github.offlineglass.hook.adapters.systemui.SystemUiBootstrap.install(lpparam.classLoader)

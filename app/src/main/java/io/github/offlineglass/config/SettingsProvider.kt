@@ -117,9 +117,6 @@ class SettingsProvider : ContentProvider() {
                 putString("deviceCenter", ModernSettingsBridge.deviceCenterScopeStatus())
             }
         }
-        if (method == io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.METHOD) {
-            return io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.acquire(context)
-        }
         if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == io.github.offlineglass.hook.adapters.systemui.SystemUiBlur.REPORT) {
             return io.github.offlineglass.hook.adapters.systemui.SystemUiBlur.receiveReport(context, extras)
         }

@@ -80,10 +80,6 @@ data class UiActions(
     val setSidebarGlassBlur: (Float) -> Unit,
     val setSidebarGlassRefractionRange: (Float) -> Unit,
     val setSidebarGlassRefractionStrength: (Float) -> Unit,
-    val setHomeDockMargin: (Float) -> Unit,
-    val setHomeDockHeight: (Float) -> Unit,
-    val setHomeWidgetTransparency: (Float) -> Unit,
-    val setHomeGlassBlur: (Float) -> Unit,
     val clearAppConfig: (String) -> Unit,
     val applyChanges: () -> Unit,
 )

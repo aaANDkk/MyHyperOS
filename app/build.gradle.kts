@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = 7
+        versionName = "1.5.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -115,15 +115,7 @@ android {
     }
 }
 
-val pythonCmd = if (org.gradle.internal.os.OperatingSystem.current().isWindows) listOf("py", "-3") else listOf("python3")
-val homeNativeSource = file("src/main/java/io/github/offlineglass/hook/adapters/mi_home/native")
-val buildHomeLspNative by tasks.registering(Exec::class) {
-    workingDir(rootProject.projectDir)
-    commandLine(pythonCmd + File(homeNativeSource, "inprocess/build.py").absolutePath)
-    inputs.dir(homeNativeSource)
-    outputs.dir(file("src/main/jniLibs/arm64-v8a"))
-}
-tasks.named("preBuild").configure { dependsOn(buildHomeLspNative, scopeTasks) }
+tasks.named("preBuild").configure { dependsOn(scopeTasks) }
 
 // Glasmio 0.1.6 has no public face-fill override for Navigation buttons.
 // Adapt the regular face color and dark backing before the renderer caches its recipe.

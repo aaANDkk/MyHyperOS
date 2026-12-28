@@ -135,22 +135,6 @@ class MainActivity : ComponentActivity() {
             LocalSettings.setAssistantBackdropBlur(this, percent)
             refresh()
         },
-        setHomeDockMargin = { value ->
-            LocalSettings.setHomeDockGeometry(this, margin = value)
-            refresh()
-        },
-        setHomeDockHeight = { value ->
-            LocalSettings.setHomeDockGeometry(this, height = value)
-            refresh()
-        },
-        setHomeWidgetTransparency = { percent ->
-            LocalSettings.setHomeGlassOptics(this, widgetTint = 100f - percent)
-            refresh()
-        },
-        setHomeGlassBlur = { value ->
-            LocalSettings.setHomeGlassOptics(this, blurRadius = value)
-            refresh()
-        },
         clearAppConfig = { packageName -> LocalSettings.clearAppConfig(this, packageName); refresh() },
         applyChanges = {
             LocalSettings.applyChanges(this)

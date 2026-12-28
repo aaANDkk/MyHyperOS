@@ -168,8 +168,11 @@ internal object SystemUiMediaCardCorners {
 
     fun limit(view: View): Float? {
         val entry = entries[view] ?: return null
+        // The expanded media card is reparented into the secondary panel, so it
+        // no longer has a MainPanelRecyclerView ancestor. Keep the same cover
+        // geometry there instead of restoring the stock cover.
         if (SystemUiGlass.config?.enabled != true || !view.isAttachedToWindow ||
-            view.width <= 0 || view.height <= 0 || SystemUiScope.mainPanel(view) == null) return null
+            view.width <= 0 || view.height <= 0) return null
         return expandedMetrics(view)?.maxRadius(view.width.toFloat(), view.height.toFloat())
             ?: entry.metrics.maxRadius(view.width.toFloat(), view.height.toFloat(), entry.wide)
     }

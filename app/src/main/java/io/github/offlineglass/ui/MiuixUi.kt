@@ -430,9 +430,10 @@ private fun MiuixHomeSubpage(page: ManagerHomeSubpage, padding: PaddingValues, s
 
             }
             ManagerHomeSubpage.ACKNOWLEDGEMENTS -> {
-                item { MiuixAcknowledgementCard("big-dictator / LiquidTab（上游原项目）", "本模块 MyHyperOS 基于 LiquidTab v3.0.2（GNU GPL v3），保留其 Glasmio 连续曲率圆角算法、系统界面/桌面圆角内核/安全中心适配框架、UI 组件以及 YouTube / 闲鱼 / 美团底栏优化。点击查看上游项目。", PROJECT_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("big-dictator / LiquidTab（上游原项目）", "本模块 MyHyperOS 基于 LiquidTab v3.0.2（GNU GPL v3），保留其 Glasmio 连续曲率圆角算法、系统界面圆角内核/安全中心适配框架、UI 组件以及 YouTube / 闲鱼 / 美团底栏优化。点击查看上游项目。", PROJECT_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("AritxOnly / HyperModifier（上游致谢）", "感谢 AritxOnly 的 HyperModifier（GNU GPL v3），本模块合并了其 HyperGlassify 第三方应用悬浮底栏优化以及 4 项系统界面增强（锁屏 24 小时强制冒号、息屏时钟字重、锁屏快捷方式官方原生柔光玻璃、通知底部间距）。点击查看上游项目。", HYPERMODIFIER_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("1812z / APPLock-R（上游致谢）", "感谢 1812z 的 APPLock-R（及原作者 Mufanc / AppLock），本模块集成了其轻量级系统框架后台保活能力（拦截划卡与一键清理）。点击查看上游项目。", APPLOCKR_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("HyperOS 主题破解（上游致谢）", "主题破解的 hook 逻辑参考 HyperOS主题破解 与 FuckMiuiThemeManager（GNU GPL v3），并由 PersonalizeHyperTheme 继续维护。本模块仅合入行为实现，不打包其 APK 或 libdexkit.so。点击查看上游项目。", "https://github.com/tangjin2580/PersonalizeHyperTheme") }
                 item { GlasmioContributorCard(miuix = true) }
                 item { TopBarLayoutContributorCard(miuix = true) }
                 item {
@@ -541,8 +542,6 @@ private fun MiuixApps(
                                 )
                             }
                         }
-                    } else if (target.key == "mi_home") {
-                        LauncherCornerSettingsPage(target, settings, padding, actions, miuix = true)
                     } else if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && target.key == "systemui") {
                         MiuixSystemUiSettings(target, settings, padding, actions, SystemUiSection.forRoute(key), openDetail)
                     } else if (target.packageName in HyperOsApps.liquidTabThirdPartyPackages) {
@@ -611,7 +610,9 @@ private fun MiuixAppList(
                     )
                 }
             }
-            if (query.isBlank() || "系统框架".contains(query, true) || "后台保活".contains(query, true) || "APPLock".contains(query, true) || "android".contains(query, true)) {
+            if (query.isBlank() || "系统框架".contains(query, true) || "后台保活".contains(query, true) ||
+                "APPLock".contains(query, true) || "android".contains(query, true) ||
+                "主题".contains(query, true) || "主题破解".contains(query, true)) {
                 item(key = "sys_framework") {
                     Card(Modifier.fillMaxWidth(), allowTilt = false) {
                         ArrowPreference(

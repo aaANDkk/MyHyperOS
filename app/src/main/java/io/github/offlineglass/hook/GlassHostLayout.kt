@@ -1776,7 +1776,7 @@ internal val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.PLUS }
     private val panelHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private fun refractionMultiplier(): Float =
-        if (context.packageName == "com.miui.home") 1f else config.refractionScale
+        config.refractionScale
 
     private val lightingPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -16310,7 +16310,6 @@ internal class BottomBarSquircleOutlineProvider(
     }
 
 }
-
 
 
 
