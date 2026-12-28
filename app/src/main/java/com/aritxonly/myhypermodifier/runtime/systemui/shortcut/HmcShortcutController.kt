@@ -68,7 +68,8 @@ internal class HmcShortcutController(
     fun refresh() {
         if (destroyed) return
         wanted = LockscreenShortcutGlassHooks.enabled()
-        iconFactor = LockscreenBottomPolicy.iconScale(ModuleSettings.lockscreenShortcutGlassSize)
+        // Keep the inner shortcut icon at its native size; only resize the circular soft-glass disc.
+        iconFactor = 1f
         diameter = (LockscreenBottomPolicy.size(ModuleSettings.lockscreenShortcutGlassSize) * host.resources.displayMetrics.density).roundToInt()
         if (!wanted || failure) { stop(); return }
         try { material.generation(host.context) }

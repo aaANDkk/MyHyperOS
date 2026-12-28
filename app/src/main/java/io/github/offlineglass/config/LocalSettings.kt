@@ -921,6 +921,7 @@ object LocalSettings {
             }
 
     fun publishConfig(context: Context, packageName: String) {
+        if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.publish(context)
         val spec = AppCatalog.forPackage(packageName) ?: return
         val targets = buildList {
             add(spec.packageName)

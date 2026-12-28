@@ -15497,7 +15497,7 @@ internal fun isDarkGlass(): Boolean {
 
         const val FILE_MANAGER_BOTTOM_NAV_ID = "bottom_navigation_container"
 
-        const val MODULE_PACKAGE = "io.github.offlineglass"
+        const val MODULE_PACKAGE = "io.github.aaandkk.myhyperos"
 
         const val MEITUAN_TAKEOUT_PACKAGE = "com.sankuai.meituan.takeoutnew"
 

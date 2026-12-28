@@ -119,6 +119,9 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
             }
             view.clipToOutline = true
             view.invalidateOutline()
+            if (view is ViewGroup) {
+                SystemUiMediaCoverCorners.bindIslandRoot(view)
+            }
             if (SystemUiNativePathGlass.hasToken(view)) {
                 runCatching { SystemUiNativePathGlass.update(view) }
             }

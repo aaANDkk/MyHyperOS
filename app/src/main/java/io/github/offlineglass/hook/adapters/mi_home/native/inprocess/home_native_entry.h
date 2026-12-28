@@ -171,7 +171,7 @@ static void home_bind_widget_startup(){
 static bool home_trusted_manager(unsigned uid){
  if(uid<10000||uid/100000!=getuid()/100000)return false;
  if(home_manager_appid.load())return home_peer_allowed(home_manager_appid.load(),getuid(),uid);
- if(!home_package_uid(uid,"io.github.offlineglass"))return false;
+ if(!home_package_uid(uid,"io.github.aaandkk.myhyperos"))return false;
  home_manager_appid=uid%100000;return true;
 }
 static std::string home_private_file(const char*leaf){

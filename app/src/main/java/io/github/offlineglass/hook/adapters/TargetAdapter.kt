@@ -9,8 +9,22 @@ import android.widget.ImageView
 import android.widget.TextView
 import io.github.offlineglass.hook.GlassHostLayout
 import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
+import io.github.offlineglass.hook.adapters.amap.AmapAdapter
+import io.github.offlineglass.hook.adapters.bilibili.BilibiliAdapter
+import io.github.offlineglass.hook.adapters.cainiao.CainiaoAdapter
+import io.github.offlineglass.hook.adapters.douyin.DouyinAdapter
+import io.github.offlineglass.hook.adapters.jd.JdAdapter
 import io.github.offlineglass.hook.adapters.meituan.MeituanTakeoutAdapter
 import io.github.offlineglass.hook.adapters.meituan_main.MeituanMainAdapter
+import io.github.offlineglass.hook.adapters.mi_community.MiCommunityAdapter
+import io.github.offlineglass.hook.adapters.mi_health.MiHealthAdapter
+import io.github.offlineglass.hook.adapters.mi_market.MiMarketAdapter
+import io.github.offlineglass.hook.adapters.mihome.MiHomeAdapter
+import io.github.offlineglass.hook.adapters.pdd.PddAdapter
+import io.github.offlineglass.hook.adapters.qqmusic.QqMusicAdapter
+import io.github.offlineglass.hook.adapters.spotify.SpotifyAdapter
+import io.github.offlineglass.hook.adapters.taobao.TaobaoAdapter
+import io.github.offlineglass.hook.adapters.wechat.WeChatAdapter
 import io.github.offlineglass.hook.adapters.youtube.YouTubeAdapter
 import io.github.offlineglass.hook.adapters.xianyu.XianyuAdapter
 import io.github.offlineglass.hook.NavigationCandidate
@@ -767,6 +781,20 @@ internal object TargetAdapterRegistry {
         MeituanMainAdapter,
         YouTubeAdapter,
         XianyuAdapter,
+        WeChatAdapter,
+        DouyinAdapter,
+        BilibiliAdapter,
+        TaobaoAdapter,
+        JdAdapter,
+        PddAdapter,
+        CainiaoAdapter,
+        AmapAdapter,
+        QqMusicAdapter,
+        SpotifyAdapter,
+        MiHomeAdapter,
+        MiHealthAdapter,
+        MiCommunityAdapter,
+        MiMarketAdapter,
     ).associateBy(TargetAdapter::key)
 
     private val byKey: Map<String, TargetAdapter> = TargetSpecRegistry.all.associate { spec ->

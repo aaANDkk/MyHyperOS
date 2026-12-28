@@ -126,27 +126,11 @@ internal object HomeLspBootstrap {
     }
 
     private fun stage(context: Context): File {
-        val apk = File(XposedBridge.framework().moduleApplicationInfo.sourceDir)
-        ZipFile(apk).use { zip ->
-            val prefix = "assets/mi_home_inprocess/"
-            val manifestBytes = zip.getInputStream(requireNotNull(zip.getEntry(prefix + "manifest.json"))).use { it.readBytes() }
-            val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
-            check(manifest.getString("backend") == "lsp-in-process")
-            val root = File(context.codeCacheDir, "liquidtab-home/" + digest(manifestBytes).take(24)).apply { check(isDirectory || mkdirs()) }
-            val files = manifest.getJSONArray("files"); check(files.length() == 10)
-            for (i in 0 until files.length()) {
-                val row = files.getJSONObject(i); val name = row.getString("name"); val hash = row.getString("sha256")
-                check(name.matches(Regex("lib[A-Za-z0-9_]+\\.so")) && hash.matches(Regex("[a-f0-9]{64}")))
-                val dest = File(root, name)
-                if (dest.isFile) check(digest(dest.readBytes()) == hash)
-                else {
-                    val entry = requireNotNull(zip.getEntry(prefix + name)); check(entry.size in 4..8_388_608)
-                    val bytes = zip.getInputStream(entry).use { it.readBytes() }; check(digest(bytes) == hash)
-                    dest.writeBytes(bytes); check(dest.setReadOnly())
-                }
-            }
-            return root
+        val nativeDir = File(XposedBridge.framework().moduleApplicationInfo.nativeLibraryDir)
+        check(File(nativeDir, "libliquidtab_home_runtime.so").isFile) {
+            "missing native runtime in ${nativeDir.absolutePath}"
         }
+        return nativeDir
     }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }

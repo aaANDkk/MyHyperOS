@@ -31,11 +31,11 @@ public final class ModuleScopePackage {
     public static final String PILIPLUS = "com.example.piliplus";
     public static final String BILIBILI = "tv.danmaku.bili";
 
+    // Only SystemUI + XHS + apps not covered by LiquidTab v3.0.2 (zero overlap!)
     public static final Set<String> PACKAGES = Set.of(
-            SYSTEM_UI, PLUGIN, XIAOMI_HEALTH, MI_MUSIC, NIO,
-            MARKET, MI_HOME, AMAP, XIAOMI_COMMUNITY, BILIBILI, SPOTIFY, DOUYIN, ALIPAY,
-            DOUYIN_LITE, KUAISHOU, KUAISHOU_LITE, XHS, WECHAT, QQ, QQ_MUSIC,
-            PINDUODUO, TAOBAO, JINGDONG, DOUYIN_MALL, CAINIAO, PILIPLUS
+            SYSTEM_UI, PLUGIN, XHS,
+            QQ, ALIPAY, DOUYIN_LITE, KUAISHOU, KUAISHOU_LITE,
+            PILIPLUS, DOUYIN_MALL, MI_MUSIC, NIO
     );
 
     private ModuleScopePackage() {}

@@ -11,6 +11,20 @@ internal object TargetSpecRegistry {
         io.github.offlineglass.hook.adapters.xianyu.targetSpec,
         io.github.offlineglass.hook.adapters.meituan_main.targetSpec,
         io.github.offlineglass.hook.adapters.meituan.targetSpec,
+        io.github.offlineglass.hook.adapters.wechat.targetSpec,
+        io.github.offlineglass.hook.adapters.douyin.targetSpec,
+        io.github.offlineglass.hook.adapters.bilibili.targetSpec,
+        io.github.offlineglass.hook.adapters.taobao.targetSpec,
+        io.github.offlineglass.hook.adapters.jd.targetSpec,
+        io.github.offlineglass.hook.adapters.pdd.targetSpec,
+        io.github.offlineglass.hook.adapters.cainiao.targetSpec,
+        io.github.offlineglass.hook.adapters.amap.targetSpec,
+        io.github.offlineglass.hook.adapters.qqmusic.targetSpec,
+        io.github.offlineglass.hook.adapters.spotify.targetSpec,
+        io.github.offlineglass.hook.adapters.mihome.targetSpec,
+        io.github.offlineglass.hook.adapters.mi_health.targetSpec,
+        io.github.offlineglass.hook.adapters.mi_community.targetSpec,
+        io.github.offlineglass.hook.adapters.mi_market.targetSpec,
     )
 
     val byKey: Map<String, TargetSpec> by lazy(LazyThreadSafetyMode.PUBLICATION) {

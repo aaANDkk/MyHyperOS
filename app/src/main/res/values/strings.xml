@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MyHyperOS</string>
-    <string name="xposed_description">MyHyperOS：基于 LiquidTab 的纯 Glasmio 连续曲率圆角模块（适用于 HyperOS 系统界面与手机管家侧边栏，完整保留原生材质）。</string>
+    <string name="xposed_description">HyperOS 系统界面、桌面、手机管家圆角优化及常用应用悬浮底栏。</string>
 </resources>

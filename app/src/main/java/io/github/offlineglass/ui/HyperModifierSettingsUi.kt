@@ -45,35 +45,17 @@ internal data class HmAppEntry(
 )
 
 internal val hyperModifierAppEntries: List<HmAppEntry> = listOf(
-    // 社交与支付
-    HmAppEntry("com.tencent.mm", "微信", "社交与支付", { it.weChatFloatingNavigationEnabled }, { p, v -> p.copy(weChatFloatingNavigationEnabled = v) }),
+    // 仅保留小红书及 LiquidTab 未覆盖的第三方应用（其余全部已切换为 LiquidTab 原版引擎）
+    HmAppEntry("com.xingin.xhs", "小红书", "短视频与社区", { it.xhsFloatingNavigationEnabled }, { p, v -> p.copy(xhsFloatingNavigationEnabled = v) }),
     HmAppEntry("com.tencent.mobileqq", "QQ", "社交与支付", { it.qqFloatingNavigationEnabled }, { p, v -> p.copy(qqFloatingNavigationEnabled = v) }),
     HmAppEntry("com.eg.android.AlipayGphone", "支付宝", "社交与支付", { it.alipayFloatingNavigationEnabled }, { p, v -> p.copy(alipayFloatingNavigationEnabled = v) }),
-    // 短视频与社区
-    HmAppEntry("com.ss.android.ugc.aweme", "抖音", "短视频与社区", { it.douyinFloatingNavigationEnabled }, { p, v -> p.copy(douyinFloatingNavigationEnabled = v) }),
     HmAppEntry("com.ss.android.ugc.aweme.lite", "抖音极速版", "短视频与社区", { it.douyinLiteFloatingNavigationEnabled }, { p, v -> p.copy(douyinLiteFloatingNavigationEnabled = v) }),
     HmAppEntry("com.smile.gifmaker", "快手", "短视频与社区", { it.kuaishouFloatingNavigationEnabled }, { p, v -> p.copy(kuaishouFloatingNavigationEnabled = v) }),
     HmAppEntry("com.kuaishou.nebula", "快手极速版", "短视频与社区", { it.kuaishouLiteFloatingNavigationEnabled }, { p, v -> p.copy(kuaishouLiteFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.xingin.xhs", "小红书", "短视频与社区", { it.xhsFloatingNavigationEnabled }, { p, v -> p.copy(xhsFloatingNavigationEnabled = v) }),
-    HmAppEntry("tv.danmaku.bili", "哔哩哔哩", "短视频与社区", { it.bilibiliFloatingNavigationEnabled }, { p, v -> p.copy(bilibiliFloatingNavigationEnabled = v) }),
     HmAppEntry("com.example.piliplus", "PiliPlus", "短视频与社区", { it.piliPlusFloatingNavigationEnabled }, { p, v -> p.copy(piliPlusFloatingNavigationEnabled = v) }),
-    // 电商与出行（闲鱼 / 美团使用 LiquidTab 原版引擎）
-    HmAppEntry("com.taobao.taobao", "淘宝", "电商与出行", { it.taobaoFloatingNavigationEnabled }, { p, v -> p.copy(taobaoFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.jingdong.app.mall", "京东", "电商与出行", { it.jingdongFloatingNavigationEnabled }, { p, v -> p.copy(jingdongFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.xunmeng.pinduoduo", "拼多多", "电商与出行", { it.pinduoduoFloatingNavigationEnabled }, { p, v -> p.copy(pinduoduoFloatingNavigationEnabled = v) }),
     HmAppEntry("com.ss.android.ugc.livelite", "抖音商城", "电商与出行", { it.douyinMallFloatingNavigationEnabled }, { p, v -> p.copy(douyinMallFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.cainiao.wireless", "菜鸟", "电商与出行", { it.cainiaoFloatingNavigationEnabled }, { p, v -> p.copy(cainiaoFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.autonavi.minimap", "高德地图", "电商与出行", { it.amapFloatingNavigationEnabled }, { p, v -> p.copy(amapFloatingNavigationEnabled = v) }),
     HmAppEntry("cn.com.weilaihui3", "蔚来", "电商与出行", { it.nioFloatingNavigationEnabled }, { p, v -> p.copy(nioFloatingNavigationEnabled = v) }),
-    // 音乐与音频
-    HmAppEntry("com.tencent.qqmusic", "QQ 音乐", "音乐与音频", { it.qqMusicFloatingNavigationEnabled }, { p, v -> p.copy(qqMusicFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.spotify.music", "Spotify", "音乐与音频", { it.spotifyFloatingNavigationEnabled }, { p, v -> p.copy(spotifyFloatingNavigationEnabled = v) }),
     HmAppEntry("com.miui.player", "小米音乐", "音乐与音频", { it.miMusicFloatingNavigationEnabled }, { p, v -> p.copy(miMusicFloatingNavigationEnabled = v) }),
-    // 小米生态应用
-    HmAppEntry("com.mi.health", "小米运动健康", "小米生态应用", { it.xiaomiHealthFloatingNavigationEnabled }, { p, v -> p.copy(xiaomiHealthFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.xiaomi.smarthome", "米家", "小米生态应用", { it.miHomeFloatingNavigationEnabled }, { p, v -> p.copy(miHomeFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.xiaomi.vipaccount", "小米社区", "小米生态应用", { it.xiaomiCommunityFloatingNavigationEnabled }, { p, v -> p.copy(xiaomiCommunityFloatingNavigationEnabled = v) }),
-    HmAppEntry("com.xiaomi.market", "小米应用商店", "小米生态应用", { it.marketFloatingNavigationEnabled }, { p, v -> p.copy(marketFloatingNavigationEnabled = v) }),
 )
 
 internal fun hmEntryFor(pkg: String): HmAppEntry? = hyperModifierAppEntries.firstOrNull { it.packageName == pkg }

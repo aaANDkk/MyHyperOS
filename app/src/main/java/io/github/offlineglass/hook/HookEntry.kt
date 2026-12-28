@@ -153,8 +153,10 @@ class HookEntry {
 
     private fun installEnabledHooks(context: Context, lpparam: XC_LoadPackage.LoadPackageParam, spec: TargetSpec) {
         spec.processHookInstaller?.invoke(context, lpparam.classLoader)
-        TargetAdapterRegistry.forSpec(spec)?.installHooks(lpparam, spec)
-        if (!spec.installUiHooks || spec.ownsFloatingWindowHooks) return
+        if (!spec.installUiHooks || spec.ownsFloatingWindowHooks) {
+            TargetHooks.install(lpparam, spec)
+            return
+        }
 
         val observeTouches = TargetAdapterRegistry.forSpec(spec)?.observeWindowTouches == true
         XposedBridge.hookAllMethods(Activity::class.java, "onPostResume", object : XC_MethodHook() {

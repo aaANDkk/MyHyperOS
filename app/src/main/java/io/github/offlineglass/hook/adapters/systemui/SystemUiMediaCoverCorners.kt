@@ -11,8 +11,10 @@ import io.github.offlineglass.hook.compat.XposedBridge
 import java.util.WeakHashMap
 
 /**
- * Applies Glasmio G2 continuous-curvature corners to the Notification Center media player
- * album cover (`album_art` / `album_art_image`) without altering any layout constraints or buttons.
+ * Applies Glasmio G2 continuous-curvature corners to:
+ * 1. Notification Center media player album cover (`album_art` / `album_art_image`)
+ * 2. Expanded Super Island big music card album cover (`MiuiIslandMediaViewHolder` & `expandedView`)
+ * without altering any layout constraints or buttons.
  */
 internal object SystemUiMediaCoverCorners {
     private val main = Handler(Looper.getMainLooper())
@@ -22,8 +24,14 @@ internal object SystemUiMediaCoverCorners {
         var nativeOutline: ViewOutlineProvider? = view.outlineProvider
         var nativeClip: Boolean = view.clipToOutline
         var active = false
+        var attached = false
         var glasmio = true
         val probe = Outline()
+        val layoutListener = View.OnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
+            if (active && (r - l != or - ol || b - t != ob - ot)) {
+                v.invalidateOutline()
+            }
+        }
         val provider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
                 val w = v.width.toFloat()
@@ -46,7 +54,13 @@ internal object SystemUiMediaCoverCorners {
             if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) return probe.radius
             val res = v.resources
             val pkg = v.context.packageName
-            for (name in listOf("media_player_cover_radius", "notification_media_album_art_corner_radius", "media_album_art_radius")) {
+            for (name in listOf(
+                "album_art_bg_radius",
+                "qs_media_album_radius",
+                "media_player_cover_radius",
+                "notification_media_album_art_corner_radius",
+                "media_album_art_radius",
+            )) {
                 val id = res.getIdentifier(name, "dimen", pkg)
                 if (id != 0) {
                     val value = runCatching { res.getDimension(id) }.getOrDefault(0f)
@@ -57,26 +71,89 @@ internal object SystemUiMediaCoverCorners {
         }
     }
 
-    fun install(loader: ClassLoader) = runCatching {
-        val type = Class.forName(
-            "com.android.systemui.statusbar.notification.mediacontrol.MiuiMediaNotificationControllerImpl",
-            false, loader
-        )
-        val holderField = type.getField("mediaViewHolder")
-        val playerField = holderField.type.getField("player")
-        val albumField = runCatching { holderField.type.getField("albumView") }.getOrNull()
-        val load = SystemUiMemberContract.unique(type, "loadLayout", Void.TYPE)
-        XposedBridge.hookMethod(load, object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (p.hasThrowable()) return
-                val holder = runCatching { holderField.get(p.thisObject) }.getOrNull() ?: return
-                val player = runCatching { playerField.get(holder) as? ViewGroup }.getOrNull() ?: return
-                val album = albumField?.let { runCatching { it.get(holder) as? ViewGroup }.getOrNull() }
-                main.post { bindMediaViews(player, album) }
+    fun install(loader: ClassLoader) {
+        // 1. Notification Center media player album cover
+        runCatching {
+            val type = Class.forName(
+                "com.android.systemui.statusbar.notification.mediacontrol.MiuiMediaNotificationControllerImpl",
+                false, loader
+            )
+            val holderField = type.getField("mediaViewHolder")
+            val playerField = holderField.type.getField("player")
+            val albumField = runCatching { holderField.type.getField("albumView") }.getOrNull()
+            val load = SystemUiMemberContract.unique(type, "loadLayout", Void.TYPE)
+            XposedBridge.hookMethod(load, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (p.hasThrowable()) return
+                    val holder = runCatching { holderField.get(p.thisObject) }.getOrNull() ?: return
+                    val player = runCatching { playerField.get(holder) as? ViewGroup }.getOrNull() ?: return
+                    val album = albumField?.let { runCatching { it.get(holder) as? ViewGroup }.getOrNull() }
+                    main.post { bindMediaViews(player, album) }
+                }
+            })
+            SystemUiGlass.diagnostic("notification media album cover corners installed")
+        }.onFailure { SystemUiGlass.diagnostic("notification media cover corners unavailable: ${it.message}") }
+
+        // 2. Super Island expanded big music card album cover
+        runCatching {
+            val holderClass = Class.forName(
+                "com.android.systemui.statusbar.notification.mediaisland.MiuiIslandMediaViewHolder",
+                false, loader
+            )
+            val albumFields = holderClass.declaredFields.filter { f ->
+                View::class.java.isAssignableFrom(f.type) &&
+                    (f.name.contains("album", ignoreCase = true) || f.name.contains("cover", ignoreCase = true))
+            }.onEach { it.isAccessible = true }
+            val rootFields = holderClass.declaredFields.filter { f ->
+                ViewGroup::class.java.isAssignableFrom(f.type) &&
+                    (f.name.equals("player", ignoreCase = true) || f.name.contains("root", ignoreCase = true) || f.name.contains("container", ignoreCase = true))
+            }.onEach { it.isAccessible = true }
+
+            XposedBridge.hookAllConstructors(holderClass, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (p.hasThrowable()) return
+                    val holder = p.thisObject ?: return
+                    main.post {
+                        albumFields.forEach { f ->
+                            (runCatching { f.get(holder) as? View }.getOrNull())?.let(::bindTargetView)
+                        }
+                        rootFields.forEach { f ->
+                            (runCatching { f.get(holder) as? ViewGroup }.getOrNull())?.let(::bindIslandRoot)
+                        }
+                    }
+                }
+            })
+            SystemUiGlass.diagnostic("super island media album cover corners installed")
+        }.onFailure { SystemUiGlass.diagnostic("super island media holder unavailable: ${it.message}") }
+    }
+
+    /** Called when Super Island expanded big card updates its background/layout. */
+    fun bindIslandRoot(root: ViewGroup) {
+        val pkg = root.context.packageName
+        val res = root.resources
+        for (idName in listOf("album_art", "album_art_image", "miui_media_album_icon", "album_view")) {
+            val id = res.getIdentifier(idName, "id", pkg)
+            if (id != 0) {
+                root.findViewById<View>(id)?.let(::bindTargetView)
             }
-        })
-        SystemUiGlass.diagnostic("notification media album cover corners installed")
-    }.onFailure { SystemUiGlass.diagnostic("notification media cover corners unavailable: ${it.message}") }
+        }
+        // Also inspect any child ImageView whose resource name mentions album/cover
+        val stack = ArrayDeque<View>()
+        stack += root
+        var visited = 0
+        while (stack.isNotEmpty() && visited++ < 96) {
+            val v = stack.removeLast()
+            if (v.id != View.NO_ID) {
+                val entry = runCatching { res.getResourceEntryName(v.id) }.getOrNull()
+                if (entry != null && (entry.contains("album", ignoreCase = true) || entry.contains("cover", ignoreCase = true))) {
+                    bindTargetView(v)
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) stack += v.getChildAt(i)
+            }
+        }
+    }
 
     private fun bindMediaViews(player: ViewGroup, album: ViewGroup?) {
         val pkg = player.context.packageName
@@ -90,10 +167,12 @@ internal object SystemUiMediaCoverCorners {
             album?.findViewById<View>(imageId)?.let { targets += it }
             player.findViewById<View>(imageId)?.let { if (it !in targets) targets += it }
         }
-        for (view in targets) {
-            val binding = bindings.getOrPut(view) { Binding(view) }
-            apply(view, binding)
-        }
+        targets.forEach(::bindTargetView)
+    }
+
+    private fun bindTargetView(view: View) {
+        val binding = bindings.getOrPut(view) { Binding(view) }
+        apply(view, binding)
     }
 
     private fun apply(view: View, binding: Binding) {
@@ -107,6 +186,10 @@ internal object SystemUiMediaCoverCorners {
                 binding.nativeClip = view.clipToOutline
                 binding.active = true
             }
+            if (!binding.attached) {
+                view.addOnLayoutChangeListener(binding.layoutListener)
+                binding.attached = true
+            }
             binding.glasmio = config?.systemUiGlasmioCurve ?: true
             if (view.outlineProvider !== binding.provider) {
                 binding.nativeOutline = view.outlineProvider
@@ -116,6 +199,10 @@ internal object SystemUiMediaCoverCorners {
             view.invalidateOutline()
         } else if (binding.active) {
             binding.active = false
+            if (binding.attached) {
+                view.removeOnLayoutChangeListener(binding.layoutListener)
+                binding.attached = false
+            }
             if (view.outlineProvider === binding.provider) {
                 view.outlineProvider = binding.nativeOutline
             }

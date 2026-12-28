@@ -9,6 +9,7 @@ assets=root/'app/src/main/assets/mi_home_inprocess';assets.mkdir(parents=True,ex
 import os, platform
 ndk_host = 'windows-x86_64' if platform.system() == 'Windows' else 'linux-x86_64'
 clang_ext = '.cmd' if platform.system() == 'Windows' else ''
+exe_ext = '.exe' if platform.system() == 'Windows' else ''
 tool=Path(os.environ['ANDROID_NDK_HOME'])/f'toolchains/llvm/prebuilt/{ndk_host}/bin'
 # Generated descriptors carry semantic owners and verified code/field/call
 # relationships. Numeric baseline PCs stay in this offline rewrite evidence.
@@ -137,34 +138,18 @@ extern "C" int mi_home_engine_compare(const void*,const void*,size_t);
  cmd+=['-llog','-ldl','-o',str(out/name)]
  result=subprocess.run(cmd,capture_output=True,text=True)
  if result.returncode:raise RuntimeError(name+'\n'+result.stderr)
+ strip_bin=tool/f'llvm-strip{exe_ext}'
+ if strip_bin.is_file():
+  subprocess.run([str(strip_bin),'--strip-unneeded',str(out/name)],check=True)
  return name
 with concurrent.futures.ThreadPoolExecutor(max_workers=2)as pool:
  for name in pool.map(build,jobs):print('compiled',name)
-manifest={'schema':1,'backend':'lsp-in-process','files':[]}
-archive=None;archived=[]
-for name,_,_ in jobs:
- data=(out/name).read_bytes();dest=assets/name
- if dest.exists()and dest.read_bytes()!=data:
-  if archive is None:
-   archive=root/'trash/mi-home-inprocess-assets'/datetime.datetime.now().strftime('%Y%m%d-%H%M%S');archive.mkdir(parents=True,exist_ok=False)
-  old=dest.read_bytes();target=archive/name;assert not target.exists() and archive.resolve().is_relative_to((root/'trash').resolve())
-  shutil.move(dest,target);assert target.read_bytes()==old and not dest.exists();archived.append({'source':str(dest),'destination':str(target),'sha256':hashlib.sha256(old).hexdigest()})
- dest.write_bytes(data);manifest['files'].append({'name':name,'sha256':hashlib.sha256(data).hexdigest()})
-mf=assets/'manifest.json'
-if archive is not None:
- if mf.exists():
-  old=mf.read_bytes();dest=archive/'previous-manifest.json';assert not dest.exists();shutil.move(mf,dest);assert dest.read_bytes()==old;archived.append({'source':str(mf),'destination':str(dest),'sha256':hashlib.sha256(old).hexdigest()})
- (archive/'moves.json').write_text(json.dumps(archived,indent=2)+'\n')
-mf.write_text(json.dumps(manifest,indent=2)+'\n')
+# MyHyperOS: stage stripped arm64-v8a libraries ONLY in jniLibs (native_init.list + HomeLspBootstrap both load
+# directly from nativeLibraryDir, avoiding a duplicate 22+ MB uncompressed assets copy).
+if assets.exists():
+ shutil.rmtree(assets)
 native=root/'app/src/main/jniLibs/arm64-v8a';native.mkdir(parents=True,exist_ok=True)
 for name,_,_ in jobs:
  dest=native/name;data=(out/name).read_bytes()
- if dest.exists()and dest.read_bytes()!=data:
-  previous=dest.read_bytes()
-  backup=root/'trash/mi-home-native-entry'/datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-  backup.mkdir(parents=True,exist_ok=False);target=backup/name
-  assert backup.resolve().is_relative_to((root/'trash').resolve())and not target.exists()
-  shutil.move(dest,target);assert target.read_bytes()==previous and not dest.exists()
-  (backup/'moves.json').write_text(json.dumps([{'source':str(dest),'destination':str(target),'sha256':hashlib.sha256(previous).hexdigest()}],indent=2))
  dest.write_bytes(data)
-print('staged',len(jobs),'in-process libraries; no executable loaders')
+print('staged',len(jobs),'stripped arm64-v8a libraries into jniLibs only')

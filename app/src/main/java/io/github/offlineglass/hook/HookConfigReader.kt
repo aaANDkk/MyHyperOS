@@ -179,7 +179,7 @@ object HookConfigReader {
         runCatching {
             app.sendOrderedBroadcast(android.content.Intent(ConfigContract.ACTION_CONFIG_REQUEST)
                 .setComponent(android.content.ComponentName(MODULE_PACKAGE,
-                    "$MODULE_PACKAGE.config.ConfigRequestReceiver"))
+                    "io.github.offlineglass.config.ConfigRequestReceiver"))
                 .addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND or
                     android.content.Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 .putExtra(ConfigContract.EXTRA_REQUEST_PACKAGE, packageName), null,

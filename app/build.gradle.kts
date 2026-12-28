@@ -41,8 +41,11 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         buildConfigField("Boolean", "BETA_BUILD", "false")
         buildConfigField("boolean", "INCLUDE_SYSTEM_UI", "true")
         buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS", "false")
@@ -79,7 +82,6 @@ android {
 
     packaging {
         jniLibs.useLegacyPackaging = false
-        jniLibs.keepDebugSymbols += "**/libliquidtab_home_*.so"
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
             "META-INF/versions/**"
@@ -119,7 +121,6 @@ val buildHomeLspNative by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir)
     commandLine(pythonCmd + File(homeNativeSource, "inprocess/build.py").absolutePath)
     inputs.dir(homeNativeSource)
-    outputs.dir(file("src/main/assets/mi_home_inprocess"))
     outputs.dir(file("src/main/jniLibs/arm64-v8a"))
 }
 tasks.named("preBuild").configure { dependsOn(buildHomeLspNative, scopeTasks) }

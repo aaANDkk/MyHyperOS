@@ -46,7 +46,10 @@ internal enum class SystemUiSection(val route: String, val title: String, val su
     SHADE("systemui/shade", "通控中心圆角", "自定义控制中心卡片圆角大小");
 
     companion object {
-        fun parentRoute(route: String?) = route?.substringBeforeLast('/', missingDelimiterValue = "")?.ifEmpty { null }
+        fun parentRoute(route: String?): String? {
+            if (route.isNullOrEmpty() || route.startsWith(HM_ROUTE_PREFIX)) return null
+            return route.substringBeforeLast('/', missingDelimiterValue = "").ifEmpty { null }
+        }
         fun forRoute(route: String?) = entries.firstOrNull { it.route == route }
     }
 }

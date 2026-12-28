@@ -20,6 +20,20 @@ internal object HyperOsApps {
         "com.taobao.idlefish",
         "com.sankuai.meituan",
         "com.sankuai.meituan.takeoutnew",
+        "com.tencent.mm",
+        "com.ss.android.ugc.aweme",
+        "tv.danmaku.bili",
+        "com.taobao.taobao",
+        "com.jingdong.app.mall",
+        "com.xunmeng.pinduoduo",
+        "com.cainiao.wireless",
+        "com.autonavi.minimap",
+        "com.tencent.qqmusic",
+        "com.spotify.music",
+        "com.xiaomi.smarthome",
+        "com.mi.health",
+        "com.xiaomi.vipaccount",
+        "com.xiaomi.market",
     )
     private val entry = TargetSpec(route, route, "HyperOS", AdapterSource.DEDICATED)
 
