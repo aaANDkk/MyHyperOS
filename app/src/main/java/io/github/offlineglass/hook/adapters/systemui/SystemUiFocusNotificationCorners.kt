@@ -2,6 +2,8 @@ package io.github.offlineglass.hook.adapters.systemui
 
 import android.content.Context
 import android.graphics.Outline
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -14,16 +16,20 @@ import java.util.WeakHashMap
 
 /**
  * Applies Glasmio G2 continuous-curvature corners and scaled notification corner radius to
- * the HyperOS 4 flashlight focus notification (`business = "miui_flashlight"`, `colorBg = "#1A1A1A"`)
- * across both rendering layers:
- *  1. SystemUI host (`FocusNotificationGlassCustomBgEffect` / `BloomStrokeRenderEffectApplier`):
- *     Feeds the exact scaled notification corner radius into `bloom_stroke.sksl`'s `uGeoPxSize.z`
- *     (`supercircle_sdf`) via an O(1) ThreadLocal-scoped hook on `ExpandableNotificationRow.getMaxRadius()`.
- *  2. Plugin focus view (`ModuleBackgroundViewHolder` / `ModuleTinyBackgroundViewHolder`):
- *     Clips `focus_container`, `focus_notify_bg_image` (which uses a `ColorDrawable` rather than
- *     a `GradientDrawable`), and any shape background drawable to the exact Glasmio G2 contour.
+ * custom-background focus notifications (such as HyperOS 4's black flashlight focus card,
+ * `business = "miui_flashlight"`, `colorBg = "#1A1A1A"`).
  *
- * Strictly event-driven on bind / effect apply / layout size change — zero per-frame hooks or polling.
+ * Root cause on HyperOS 4:
+ *  - `FocusNotificationGlassCustomBgEffect.apply` and
+ *    `BloomStrokeRenderEffectApplier$LayoutChangeListener.onLayoutChange` attach `bloom_stroke.sksl`
+ *    (which renders a G2 supercircle SDF + specular rim highlight) to `ExpandableNotificationRow`
+ *    and pass `row.getMaxRadius()` to `RuntimeShader.setFloatUniform("uGeoPxSize", w, h, r)`.
+ *  - Because `getMaxRadius()` is a 7-instruction getter, ART AOT inlines it into both callers;
+ *    hooking `RuntimeShader.setFloatUniform(String, float, float, float)` (a native JNI method that
+ *    cannot be inlined) scoped via an O(1) ThreadLocal cleanly scales `uGeoPxSize.z` for every
+ *    custom-background focus notification with zero overhead on unrelated shaders.
+ *  - When `FocusNotificationNormalCustomBgEffect` runs (no `bloom_stroke.sksl`), enabling
+ *    `row.clipToOutline` clips the row with `ExpandableOutlineView`'s Glasmio `getClipPath`.
  */
 internal object SystemUiFocusNotificationCorners {
     private const val FLASHLIGHT = "miui_flashlight"
@@ -33,9 +39,18 @@ internal object SystemUiFocusNotificationCorners {
 
     private val main = Handler(Looper.getMainLooper())
     private val bloomStrokeRow = ThreadLocal<View?>()
-    private val customBgRows = WeakHashMap<View, Boolean>()
+    private val bloomStates = WeakHashMap<View, BloomState>()
+    private val normalCustomRows = WeakHashMap<View, Boolean>()
     private val boundViews = WeakHashMap<View, CornerBinding>()
     private var hostInstalled = false
+    private var replayingShader = false
+
+    private class BloomState(
+        val shader: RuntimeShader,
+        var width: Float,
+        var height: Float,
+        var rawRadius: Float,
+    )
 
     private class CornerBinding(view: View) {
         var nativeOutline: ViewOutlineProvider? = view.outlineProvider
@@ -84,16 +99,14 @@ internal object SystemUiFocusNotificationCorners {
     }
 
     /**
-     * Host-side hook in `com.android.systemui`: aligns `FocusNotificationGlassCustomBgEffect`
-     * (`bloom_stroke.sksl` supercircle SDF) with the user's scaled notification corner radius.
+     * Host-side hook in `com.android.systemui`: intercepts `uGeoPxSize` on `bloom_stroke.sksl`
+     * inside `FocusNotificationGlassCustomBgEffect` / `BloomStrokeRenderEffectApplier$LayoutChangeListener`
+     * via the non-inlinable JNI `RuntimeShader.setFloatUniform(String, float, float, float)` method.
      */
     fun installHost(loader: ClassLoader, rowClass: Class<*>) {
         if (hostInstalled) return
         hostInstalled = true
         runCatching {
-            val getMaxRadius = rowClass.getMethod("getMaxRadius")
-            require(getMaxRadius.returnType == Float::class.javaPrimitiveType)
-
             var scopeCount = 0
             // 1. FocusNotificationGlassCustomBgEffect.apply(row, context)
             runCatching {
@@ -109,8 +122,8 @@ internal object SystemUiFocusNotificationCorners {
                         override fun beforeHookedMethod(p: MethodHookParam) {
                             val row = p.args.getOrNull(0) as? View ?: return
                             if (rowClass.isInstance(row)) {
+                                normalCustomRows.remove(row)
                                 bloomStrokeRow.set(row)
-                                customBgRows[row] = true
                             }
                         }
 
@@ -136,10 +149,7 @@ internal object SystemUiFocusNotificationCorners {
                     XposedBridge.hookMethod(onLayoutChange, object : XC_MethodHook() {
                         override fun beforeHookedMethod(p: MethodHookParam) {
                             val view = p.args.getOrNull(0) as? View ?: return
-                            if (rowClass.isInstance(view)) {
-                                bloomStrokeRow.set(view)
-                                customBgRows[view] = true
-                            }
+                            if (rowClass.isInstance(view)) bloomStrokeRow.set(view)
                         }
 
                         override fun afterHookedMethod(p: MethodHookParam) {
@@ -150,34 +160,80 @@ internal object SystemUiFocusNotificationCorners {
                 }
             }
 
+            // 3. Intercept RuntimeShader.setFloatUniform("uGeoPxSize", w, h, r) — JNI, never inlined.
             if (scopeCount > 0) {
-                XposedBridge.hookMethod(getMaxRadius, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        val activeRow = bloomStrokeRow.get() ?: return
-                        if (activeRow !== p.thisObject || p.hasThrowable()) return
-                        val config = SystemUiGlass.config ?: return
-                        if (!config.enabled || !config.systemUiShadeContinuousCorners) return
-                        val raw = p.result as? Float ?: return
-                        if (!raw.isFinite() || raw <= 0f) return
-                        val scale = (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
-                        if (scale == 1f) return
-                        val w = activeRow.width.toFloat()
-                        val h = activeRow.height.toFloat()
-                        p.result = if (w > 0f && h > 0f) {
-                            SystemUiMaterial.fittedRadius(w, h, raw * scale)
+                val floatType = Float::class.javaPrimitiveType!!
+                val setUniform3 = RuntimeShader::class.java.getMethod(
+                    "setFloatUniform",
+                    String::class.java,
+                    floatType,
+                    floatType,
+                    floatType,
+                )
+                XposedBridge.hookMethod(setUniform3, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(p: MethodHookParam) {
+                        if (replayingShader) return
+                        val row = bloomStrokeRow.get() ?: return
+                        if (p.args[0] != "uGeoPxSize") return
+                        val shader = p.thisObject as? RuntimeShader ?: return
+                        val w = p.args[1] as? Float ?: return
+                        val h = p.args[2] as? Float ?: return
+                        val rawR = p.args[3] as? Float ?: return
+                        if (!w.isFinite() || !h.isFinite() || !rawR.isFinite() || w <= 0f || h <= 0f || rawR <= 0f) return
+                        val state = bloomStates[row]
+                        if (state != null && state.shader === shader) {
+                            state.width = w
+                            state.height = h
+                            state.rawRadius = rawR
                         } else {
-                            raw * scale
+                            bloomStates[row] = BloomState(shader, w, h, rawR)
                         }
+                        val scaled = scaledBloomRadius(w, h, rawR)
+                        if (scaled != rawR) p.args[3] = scaled
                     }
                 })
-                SystemUiGlass.diagnostic("focus custom-bg bloom_stroke radius hook installed ($scopeCount)")
+                SystemUiGlass.diagnostic("focus bloom_stroke uGeoPxSize hook installed ($scopeCount)")
+            }
+
+            // 4. Non-glass fallback (`FocusNotificationNormalCustomBgEffect`): clip via row's Glasmio outline.
+            runCatching {
+                val normalCls = Class.forName("$VIEW_EFFECT_PKG.FocusNotificationNormalCustomBgEffect", false, loader)
+                val candidates = normalCls.declaredMethods.filter { m ->
+                    m.name == "apply" && m.parameterCount == 2 &&
+                        Context::class.java.isAssignableFrom(m.parameterTypes[1])
+                }
+                val applyMethod = (candidates.firstOrNull { it.parameterTypes[0] != Any::class.java }
+                    ?: candidates.firstOrNull())?.apply { isAccessible = true }
+                if (applyMethod != null) {
+                    XposedBridge.hookMethod(applyMethod, object : XC_MethodHook() {
+                        override fun afterHookedMethod(p: MethodHookParam) {
+                            if (p.hasThrowable()) return
+                            val row = p.args.getOrNull(0) as? View ?: return
+                            if (!rowClass.isInstance(row)) return
+                            bloomStates.remove(row)
+                            normalCustomRows[row] = true
+                            val config = SystemUiGlass.config
+                            if (config?.enabled == true && config.systemUiShadeContinuousCorners) {
+                                row.clipToOutline = true
+                                row.invalidateOutline()
+                            }
+                        }
+                    })
+                }
             }
         }.onFailure {
             SystemUiGlass.diagnostic("focus custom-bg host hook unavailable: ${it.message}")
         }
     }
 
-    /** Plugin-side hook in `miui.systemui.plugin` for `miui_flashlight` focus notification views. */
+    private fun scaledBloomRadius(w: Float, h: Float, rawR: Float): Float {
+        val config = SystemUiGlass.config ?: return rawR
+        if (!config.enabled || !config.systemUiShadeContinuousCorners) return rawR
+        val scale = (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
+        return SystemUiMaterial.fittedRadius(w, h, rawR * scale)
+    }
+
+    /** Plugin-side fallback hook in `miui.systemui.plugin` for `miui_flashlight` focus views. */
     fun install(loader: ClassLoader, handles: MutableList<XC_MethodHook.Unhook>) {
         for (className in listOf(
             "miui.systemui.notification.focus.moduleV3.ModuleBackgroundViewHolder",
@@ -213,9 +269,27 @@ internal object SystemUiFocusNotificationCorners {
             return
         }
         boundViews.entries.toList().forEach { (view, binding) -> apply(view, binding) }
-        customBgRows.keys.toList().forEach { row ->
+        bloomStates.entries.toList().forEach { (row, state) ->
+            if (!row.isAttachedToWindow) return@forEach
+            val w = if (row.width > 0) row.width.toFloat() else state.width
+            val h = if (row.height > 0) row.height.toFloat() else state.height
+            if (w <= 0f || h <= 0f) return@forEach
+            val radius = scaledBloomRadius(w, h, state.rawRadius)
+            runCatching {
+                replayingShader = true
+                try {
+                    state.shader.setFloatUniform("uGeoPxSize", w, h, radius)
+                } finally {
+                    replayingShader = false
+                }
+                row.setRenderEffect(RenderEffect.createRuntimeShaderEffect(state.shader, "uBgColorTex"))
+                row.invalidate()
+            }
+        }
+        val normalActive = SystemUiGlass.config?.let { it.enabled && it.systemUiShadeContinuousCorners } == true
+        normalCustomRows.keys.toList().forEach { row ->
             if (row.isAttachedToWindow) {
-                row.requestLayout()
+                row.clipToOutline = normalActive
                 row.invalidateOutline()
                 row.invalidate()
             }
@@ -228,16 +302,12 @@ internal object SystemUiFocusNotificationCorners {
     }
 
     private fun applyWithCard(view: View) {
-        // 1. Direct background image view (`focus_notify_bg_image`), where `colorBg` ("#1A1A1A")
-        //    is applied as a ColorDrawable (or ImageIcon / BitmapDrawable).
         val bgId = view.resources.getIdentifier("focus_notify_bg_image", "id", PLUGIN)
         val bgImage = if (bgId != 0) view.findViewById<View>(bgId) else null
         if (bgImage != null && bgImage !== view) {
             bindTarget(bgImage)
         }
-        // 2. Module root view itself.
         bindTarget(view)
-        // 3. Enclosing `focus_container` (which hosts both the background and foreground content).
         var parent = view.parent
         var depth = 0
         while (depth++ < 8) {
@@ -261,8 +331,6 @@ internal object SystemUiFocusNotificationCorners {
         val config = SystemUiGlass.config
         val enabled = config?.enabled == true && config.systemUiShadeContinuousCorners
         if (enabled) {
-            // If a stock shape drawable is present, zero its circular corners so they
-            // never cut inside the Glasmio contour. Do NOT abort on ColorDrawable or null.
             val bg = view.background
             if (bg is GradientDrawable) {
                 runCatching { (bg.mutate() as? GradientDrawable)?.setCornerRadius(0f) }

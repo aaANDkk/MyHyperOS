@@ -223,9 +223,10 @@ internal object SidebarGlass {
         override fun onPreDraw(): Boolean {
             val view = target.get() ?: return true
             // O(1) fast-path during steady-state 120fps scrolling inside the sidebar:
-            // skip all reflection & Outline queries unless size, visibility, or material state changed.
+            // also verify native blur radii & RenderNode display lists remain intact.
             if (!dirty && !SidebarNativePathGlass.consumeDirty(view) &&
-                view.width == lastW && view.height == lastH && view.isShown == lastShown) {
+                view.width == lastW && view.height == lastH && view.isShown == lastShown &&
+                SidebarNativePathGlass.isStable(view)) {
                 return true
             }
             runCatching { refresh(view) }.onFailure { error ->
@@ -346,6 +347,12 @@ internal object SidebarGlass {
         private var writingMode = false
 
         fun consumeDirty(view: View): Boolean = dirtyViews.remove(view) == true
+
+        fun isStable(view: View): Boolean {
+            val api = contract ?: return true
+            val layer = layers[view] ?: return tokens[view] == null
+            return layer.isStable(api.smallBlur.getInt(view), api.bigBlur.getInt(view))
+        }
 
         fun install() {
             if (installed || Build.VERSION.SDK_INT < 34) return
@@ -543,6 +550,9 @@ internal object SidebarGlass {
                 api.useGlassPaint.invoke(paint, true)
                 api.maxAtlas.invoke(paint, ATLAS_LIMIT, ATLAS_LIMIT)
             }
+
+            fun isStable(smallBlur: Int, bigBlur: Int): Boolean =
+                small == smallBlur && big == bigBlur && node.hasDisplayList() && glass.hasDisplayList()
 
             fun release() {
                 node.discardDisplayList()

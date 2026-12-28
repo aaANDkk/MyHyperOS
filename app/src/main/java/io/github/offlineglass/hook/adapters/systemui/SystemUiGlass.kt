@@ -144,7 +144,6 @@ internal object SystemUiGlass {
         if (active && previous == keepLens || !active && previous == null) return
         if (active) sdfMorphs[view] = keepLens else sdfMorphs.remove(view)
         plates[view]?.let { plate ->
-            plate.markDirty()
             if (active) {
                 plate.clearNativeCurve(view)
                 if (keepLens) plate.material.volumeMorphTarget = true else plate.material.stopMotion()
@@ -904,7 +903,6 @@ internal object SystemUiGlass {
                     plates.entries.toList().forEach { (view, plate) ->
                         val mode = modeFor(view, plate)
                         if (mode != SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION && mode != SystemUiScope.Mode.KEYGUARD) return@forEach
-                        plate.markDirty()
                         if (switchChanged || previous.lockMaterial != glass.lockMaterial) {
                             plate.clearNativeCurve(view)
                             if (switchChanged && plate.notification) {
@@ -936,7 +934,6 @@ internal object SystemUiGlass {
         SystemUiPanels.configChanged()
         SystemUiVolumePopup.configChanged()
         plates.entries.toList().forEach { (view, plate) ->
-            plate.markDirty()
             if (plate.notification && (previous?.systemUiNotificationCornerPercent != glass?.systemUiNotificationCornerPercent ||
                 previous?.lockEnabled != glass?.lockEnabled ||
                 previous?.systemUiShadeContinuousCorners != glass?.systemUiShadeContinuousCorners ||
@@ -1422,7 +1419,6 @@ internal object SystemUiGlass {
         val previous = plate.notificationOutline
         if (previous?.height == bottom && previous.radius == rawRadius) return
         plate.notificationOutline = NotificationOutline(bottom, rawRadius)
-        plate.markDirty()
         view.invalidate()
     }
 
@@ -1674,82 +1670,19 @@ internal object SystemUiGlass {
                 target.get()?.invalidate()
             }
         }
-        private var dirty = true
-        private var lastConfigGen = -1
-        private var lastW = -1
-        private var lastH = -1
-        private var lastShown = false
-        private var lastWinVis = -1
-        fun markDirty() { dirty = true }
-
         override fun onPreDraw(): Boolean {
-            val view = target.get() ?: return true
-            val shown = view.isShown
-            val winVis = view.windowVisibility
-            val w = view.width
-            val h = view.height
-            // O(1) fast-path for 120Hz steady-state shade scrolling & idle draws:
-            // skip all reflection, scope resolution, and Outline queries when nothing changed.
-            if (!owned && !nativeBase && !dirty && lastConfigGen == configGeneration &&
-                w == lastW && h == lastH && shown == lastShown && winVis == lastWinVis &&
-                !SystemUiNativePathGlass.consumeDirty(view) &&
-                (!notification || notificationGeometry?.isExpanding(view) != true)) {
-                return true
-            }
-            dirty = false
-            lastConfigGen = configGeneration
-            lastW = w
-            lastH = h
-            lastShown = shown
-            lastWinVis = winVis
             runCatching {
+                val view = target.get() ?: return true
                 if (fusionIcons.containsKey(view)) return true
-                // Keep the retained nodes in place. Resume before the first
-                // nonzero frame, including a reversal in the middle of a spring.
-                if (nativeBase && !notification && !secondary && SystemUiScope.hiddenMainPanel(view)) {
-                    trim()
-                    return true
-                }
                 val brightness = brightnessTracks[view]
-                if (!shown || winVis != View.VISIBLE || view.alpha <= 0f && brightness == null) {
-                    if (notification) SystemUiHeadsUpShadow.sync(view, false)
+                if (!view.isShown || view.windowVisibility != View.VISIBLE || view.alpha <= 0f && brightness == null) {
                     trim()
                     return true
                 }
                 val mode = modeFor(view, this)
                 val island = SystemUiScope.isIslandWindow(view)
-                if (!ready(view, mode, island) && !nativeBase) restore()
-                if (notification && material.modalSource == null) SystemUiHeadsUpShadow.sync(view, owned)
-                if (nativeBase && brightness?.update() == true) (view.parent as? View)?.invalidate()
-                if (nativeBase && !(secondaryReplaced && isNativeSdfMorph(view))) material.refreshShadeCrop(view)
-                if (!secondaryReplaced && !sdfMorphs.containsKey(view)) updateNativeCurve(view, mode, island)
-                if (trimmed && nativeBase) {
-                    view.invalidate()
-                    if (mirrorTracks.containsKey(view)) (view.parent as? View)?.invalidate()
-                }
+                if (!sdfMorphs.containsKey(view)) updateNativeCurve(view, mode, island)
                 trimmed = false
-                if (secondaryOwnsOutline && (outlineWidth != w || outlineHeight != h)) {
-                    outlineWidth = w
-                    outlineHeight = h
-                    view.invalidateOutline()
-                }
-                if (owned && !(view.isDirty && notification && SystemUiHeadsUp.isDragging(view))) material.refreshGeometry()
-                if (owned && !notification) {
-                    val v = view
-                    val radiusBits = radius(v).toBits()
-                    val smoothingBits = (config?.let { cornerSmoothing(v, it) } ?: -1f).toBits()
-                    val fillKey = fillClip?.key(v, outline)
-                    if (outlineWidth != w || outlineHeight != h || outlineRadiusBits != radiusBits ||
-                        outlineSmoothingBits != smoothingBits || outlineFillKey != fillKey) {
-                        outlineWidth = w
-                        outlineHeight = h
-                        outlineRadiusBits = radiusBits
-                        outlineSmoothingBits = smoothingBits
-                        outlineFillKey = fillKey
-                        v.invalidateOutline()
-                        v.invalidate()
-                    }
-                }
             }.onFailure {
                 target.get()?.let(::clearNativeCurve)
                 diagnostic("plate: ${it.javaClass.simpleName}")
@@ -1820,10 +1753,7 @@ internal object SystemUiGlass {
             observer.clear()
             view.removeOnAttachStateChangeListener(this)
         }
-        override fun onViewAttachedToWindow(v: View) {
-            markDirty()
-            observe(v)
-        }
+        override fun onViewAttachedToWindow(v: View) { observe(v) }
         override fun onViewDetachedFromWindow(v: View) {
             if (notification) SystemUiHeadsUp.forget(v)
             SystemUiShadeOutline.forget(v)
