@@ -51,8 +51,6 @@ internal object SystemUiPanels {
         require(view.parent is ViewGroup && view.resources.getResourceEntryName(view.id) == "volume_column_slider")
         SystemUiGlass.slider(view, radius = radius(owner, binding.radius), secondary = embedded, controlColors = colors)
         val root = view.parent as ViewGroup
-        id(root, "volume_column_icon")?.takeIf { it is ImageView && it.parent === root }
-            ?.let(SystemUiControlBlend::preserveIndicator)
         val scope = SystemUiWindowBlur.scope(root)
         val grouped = SystemUiGlass.config?.usesShadeLiquidGlass == true &&
             (embedded == true || scope == SystemUiScope.Mode.SHADE ||
@@ -275,9 +273,7 @@ internal object SystemUiPanels {
                 SystemUiGlass.preferControllerRadius(normal)
                 SystemUiGlass.bindSliderContainer(normal, group)
                 SystemUiVolumeContour.bind(group, normal, normal, layer)
-                SystemUiGlass.fill(fill, normal, "toggle_slider_detail_progress_color")
-                (icon.invoke(owner) as? ImageView)?.takeIf { it.parent === group }
-                    ?.let(SystemUiControlBlend::preserveIndicator)
+                SystemUiGlass.fill(fill, normal)
                 SystemUiGlass.bindBrightnessFill(normal, fill, true)
                 SystemUiVolumeContour.shareSliderBackdrop(group, normal, listOf(layer), drawBefore = fill)
             }

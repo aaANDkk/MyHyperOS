@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import io.github.offlineglass.hook.adapters.systemui.FusionProcessReload
 import io.github.offlineglass.hook.adapters.systemui.SystemUiConfig
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,11 +21,21 @@ private data class ReloadTarget(
     val action: String,
     val label: String,
     val processName: String = packageName,
+    val optional: Boolean = false,
 )
 
 internal fun requestSystemUiRestart(context: Context) = requestProcessReload(
     context,
-    listOf(ReloadTarget(SYSTEM_UI, SystemUiConfig.ACTION_RESTART, "系统界面")),
+    listOf(
+        ReloadTarget(SYSTEM_UI, SystemUiConfig.ACTION_RESTART, "系统界面"),
+        ReloadTarget(
+            FusionProcessReload.MI_LINK,
+            FusionProcessReload.ACTION,
+            "设备互联服务",
+            processName = FusionProcessReload.MI_LINK_UI,
+            optional = true,
+        ),
+    ),
     systemUiRestartPending,
 )
 
@@ -51,6 +62,10 @@ private fun requestProcessReload(
             override fun onReceive(context: Context, intent: Intent) {
                 if (resultCode == Activity.RESULT_OK) {
                     requested += target.label
+                    reload(index + 1)
+                    return
+                }
+                if (target.optional) {
                     reload(index + 1)
                     return
                 }

@@ -90,17 +90,8 @@ internal object SystemUiScope {
                 } else if (!ambiguous) native = Native(p.thisObject, state, expanded)
             }
         })
-        val changed = SystemUiMemberContract.unique(type, "setState", Boolean::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-        XposedBridge.hookMethod(changed, object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    // SystemUiMediaLayout.refresh() // Archived media-card layout experiment.
-                    SystemUiLockscreen.refresh()
-                    SystemUiGlass.nativeAnimationFrame()
-                }
-            }
-        })
+        // MyHyperOS perf: skipped StatusBarStateControllerImpl.setState hook because
+        // live lockscreen liquid glass and native animation frame sampling are disabled.
         SystemUiGlass.diagnostic("native lockscreen/shade scope contract installed")
     }.onFailure { SystemUiGlass.diagnostic("native scene scope: ${it.javaClass.simpleName}: ${it.message}") }
 

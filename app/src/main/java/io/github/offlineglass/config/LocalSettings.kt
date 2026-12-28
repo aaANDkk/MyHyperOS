@@ -887,6 +887,16 @@ object LocalSettings {
             }
 
     fun publishConfig(context: Context, packageName: String) {
+        if (packageName == "com.android.systemui" && io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI) {
+            val snapshot = configSnapshot(context, packageName)
+            for (owner in listOf("com.milink.service", "com.xiaomi.smarthome")) {
+                context.sendBroadcast(
+                    Intent(ConfigContract.ACTION_CONFIG_RESPONSE)
+                        .setPackage(owner)
+                        .putExtras(snapshot),
+                )
+            }
+        }
         val spec = AppCatalog.forPackage(packageName) ?: return
         val targets = buildList {
             add(spec.packageName)

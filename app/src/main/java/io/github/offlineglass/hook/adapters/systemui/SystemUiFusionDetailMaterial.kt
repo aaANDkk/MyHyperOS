@@ -10,37 +10,50 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RenderNode
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.TextView
+import io.github.libxposed.api.XposedInterface
 import io.github.offlineglass.config.ConfigContract
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.hook.HookConfigReader
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
-import io.github.libxposed.api.XposedInterface
+import java.lang.ref.WeakReference
 import java.lang.reflect.Modifier
 import java.util.ArrayDeque
 import java.util.WeakHashMap
 
-/** The native device list and the card surfaces hosted by the fusion services. */
+/**
+ * Pure native-material Glasmio G2 continuous-corner hook for HyperOS 4 Fusion Device Center:
+ *  - Control Center -> tapped Fusion Device Center card (`MLCardViewHostService` in `com.milink.service:ui`)
+ *  - Full Fusion Device Center page (`CirculateWorldActivity` & `MainCardView` in `com.milink.service:ui`)
+ *  - MiHome hosted Fusion cards (`MiJiaControlViewHostService` in `com.xiaomi.smarthome`)
+ *
+ * Uses Xiaomi's native PATH_MODE (`MiDrawGlassPath`) for `MiGlass` surfaces + safe `RenderNode.setOutline`
+ * Glasmio G2 contours so native liquid glass never degrades to plain blur.
+ * 100% event-driven (attach / layout-size / style / config change) with zero per-frame hooks.
+ */
 internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miHome: Boolean) {
     private val world = if (miHome) null else loader.loadClass("com.miui.circulate.world.CirculateWorldActivity")
-    private val service = loader.loadClass(if (miHome) "com.xiaomi.smarthome.fusion.MiJiaControlViewHostService"
-        else "com.miui.circulate.world.MLCardViewHostService")
+    private val service = loader.loadClass(
+        if (miHome) "com.xiaomi.smarthome.fusion.MiJiaControlViewHostService"
+        else "com.miui.circulate.world.MLCardViewHostService",
+    )
     private val worldRoot = if (miHome) null else loader.loadClass("com.miui.circulate.world.view.FrozenLayout")
     private val panelHost = if (miHome) null else loader.loadClass("com.miui.circulate.world.sticker.MainCardView")
     private val panelView = panelHost?.getMethod("getCurrentPanel")?.returnType?.let {
         SystemUiMemberContract.unique(it, "getView", View::class.java)
     }
+
     private val native = View::class.java
     private val int = Int::class.javaPrimitiveType!!
     private val materialType = native.getDeclaredField("mMaterialType").apply {
@@ -49,20 +62,31 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
     }
     private val backgroundBlur = SystemUiMemberContract.unique(native, "getMiBackgroundBlurMode", int)
     private val viewBlur = SystemUiMemberContract.unique(native, "getMiViewBlurMode", int)
+    private val getRenderNode = runCatching {
+        SystemUiMemberContract.unique(native, "getRenderNode", RenderNode::class.java)
+    }.getOrNull()
     private val setters = listOf("setMiViewMaterialType", "setMiBackgroundBlurMode", "setMiViewBlurMode")
         .map { SystemUiMemberContract.unique(native, it, Void.TYPE, int) }
-    private val setBackgroundBounds = runCatching {
-        SystemUiMemberContract.unique(native, "setBackgroundBounds", Void.TYPE).apply { isAccessible = true }
-    }.onFailure { SystemUiGlass.diagnostic("fusion background bounds contract: ${it.javaClass.simpleName}") }.getOrNull()
+
     private val bindings = WeakHashMap<View, Binding>()
+    private val nodeBindings = WeakHashMap<RenderNode, OutlineState>()
     private val hostedWindows = WeakHashMap<View, Unit>()
-    private val glassFills = WeakHashMap<View, Int>()
     private val outline = Outline()
     private val rect = Rect()
     private var config: GlassConfig? = null
     private var connected = false
-    private var writing = false
+
     private enum class Surface { PANEL, BUTTON, COMPONENT }
+
+    private class OutlineState(view: View, val binding: Binding) {
+        val host = WeakReference(view)
+        val rect = Rect()
+        val output = Outline()
+        val curveBounds = Rect()
+        val path = Path()
+        var curveRadius = Float.NaN
+        var glasmio = false
+    }
 
     private inner class Binding(private val primaryPanel: Boolean) :
         View.OnAttachStateChangeListener, View.OnLayoutChangeListener {
@@ -71,37 +95,14 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
         var fallbackDrawable = 0
         private var fallbackRadius = 0f
         private var fallback: Drawable? = null
-        private var fill = Color.TRANSPARENT
-        private var radius = 0f
-        private var skipDraw = false
+        var scaledRadius = 0f
+            private set
         private var pending = false
-        var adopted = false
-        private var renderFailed = false
-        private var material: SystemUiMaterial? = null
         private var nativeContour: Path? = null
         private var contourWidth = 0
         private var contourHeight = 0
         private var contourRadius = 0f
-
-        fun draw(view: View, canvas: Canvas): Boolean {
-            val settings = config?.takeIf { it.enabled && it.usesShadeLiquidGlass } ?: return false
-            if (!adopted || renderFailed || !canvas.isHardwareAccelerated) return false
-            val save = canvas.save()
-            try {
-                canvas.translate(view.scrollX.toFloat(), view.scrollY.toFloat())
-                val plate = material ?: return false
-                val backing = drawableFill(view.background, view.drawableState) ?: fill
-                plate.drawDeviceCenterPlate(canvas, view, settings, radius, backing)
-                return true
-            } catch (error: Exception) {
-                renderFailed = true
-                refresh(view)
-                SystemUiGlass.diagnostic("fusion detail plate: ${error.javaClass.simpleName}")
-                return false
-            } finally {
-                canvas.restoreToCount(save)
-            }
-        }
+        private var contourGlasmio = false
 
         fun refresh(view: View) {
             if (pending || !view.isAttachedToWindow) return
@@ -134,11 +135,11 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
             val settings = config
             val width = view.width
             val height = view.height
-            if (settings?.enabled != true || width <= 0 || height <= 0 || renderFailed) {
-                restore(view)
+            if (settings?.enabled != true || !settings.systemUiShadeContinuousCorners || width <= 0 || height <= 0) {
+                clearCorners(view)
                 return
             }
-            if (!adopted) readStates(view, states)
+            readStates(view, states)
             val nativeRadius = if (readOutline(view)) outline.radius else 0f
             if (fallback == null && fallbackDrawable != 0) {
                 fallback = view.context.getDrawable(fallbackDrawable)
@@ -155,106 +156,103 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                 val id = view.resources.getIdentifier("circulate_panel_card_shape", "dimen", view.context.packageName)
                 if (id != 0) view.resources.getDimension(id) else 0f
             } else 0f
-            radius = maxOf(if (nativeRadius > 0f) nativeRadius else fallbackRadius, nativePanelRadius)
-                .coerceAtMost(minOf(width, height) * .5f)
-            if (radius <= 0f) { restore(view); return }
-            if (registration == null && !primaryPanel && width == height && radius >= width * .5f) {
-                restore(view)
+            val baseRadius = maxOf(if (nativeRadius > 0f) nativeRadius else fallbackRadius, nativePanelRadius)
+                .coerceAtMost(minOf(width, height) * 0.5f)
+            if (baseRadius <= 0f) {
+                clearCorners(view)
                 return
             }
-            stock?.state = view.drawableState
-            fill = glassFills[view]?.takeIf { states[0] != 0 }
-                ?: drawableFill(stock, view.drawableState) ?: Color.TRANSPARENT
+            // True circles already have continuous curvature.
+            if (registration == null && !primaryPanel && width == height && baseRadius >= width * 0.5f - 0.5f) {
+                clearCorners(view)
+                return
+            }
+            val scale = (settings.systemUiShadeCornerPercent / 100f).coerceIn(0f, 2f)
+            val targetRadius = (baseRadius * scale).coerceAtMost(minOf(width, height) * 0.5f)
+            val glasmio = settings.systemUiGlasmioCurve
+            val radiusChanged = scaledRadius != targetRadius
+            scaledRadius = targetRadius
 
-            val prepareBackground = setBackgroundBounds
-            if (!settings.usesShadeLiquidGlass || !SystemUiMaterial.livePopup || !view.isHardwareAccelerated ||
-                prepareBackground == null) {
-                if (adopted) restore(view)
-                if (settings.systemUiShadeContinuousCorners) {
-                    SystemUiNativeCorners.update(view)
-                    if (nativeContour == null || contourWidth != width || contourHeight != height || contourRadius != radius) {
-                        nativeContour = SystemUiGlassCurve.contour(width.toFloat(), height.toFloat(), radius, slider = true)
-                        contourWidth = width; contourHeight = height; contourRadius = radius
-                        view.invalidate()
-                    }
-                } else clearCorners(view)
-                return
+            // 1. Native HyperOS 4 MiGlass -> convert to PATH_MODE (MiDrawGlassPath) with Glasmio G2!
+            if (SystemUiNativePathGlass.update(view, radiusOverride = targetRadius, sliderOverride = false)) {
+                SystemUiNativeCorners.clear(view)
+            } else {
+                // Non-MiGlass surface (plain blur or solid card): enable Xiaomi smooth corners as fallback.
+                SystemUiNativeCorners.update(view)
             }
-            clearCorners(view)
-            // Registration and the panel interface identify the actual surface.
-            // Its outline supplies the radius; view layout supplies the extent.
-            val plate = material ?: SystemUiMaterial(view).also { material = it }
-            plate.setBounds(0, 0, width, height)
-            if (!adopted) {
-                if (view.background != null) prepareBackground.invoke(view)
-                skipDraw = view.willNotDraw()
-                adopted = true
-                try {
-                    write {
-                        for (index in setters.indices.reversed()) {
-                            if (states[index] != 0) setters[index].invoke(view, 0)
-                        }
-                        if (skipDraw) view.setWillNotDraw(false)
-                    }
-                    val role = registration?.name ?: if (primaryPanel) "MiLink panel" else "MiLink surface"
-                    SystemUiGlass.diagnostic("fusion detail material attached $role ${width}x$height")
-                } catch (error: Exception) {
-                    restore(view)
-                    throw error
+
+            // 2. Bind RenderNode.setOutline so view outline & clipToOutline use true Glasmio G2
+            //    whenever pathSafe (either PATH_MODE MiDrawGlassPath active, or not rectangular blur).
+            bindOutlineNode(view, this)
+            if (radiusChanged || contourGlasmio != glasmio) {
+                view.invalidateOutline()
+            }
+
+            // 3. Background drawable clip for views with a Drawable background (e.g. solid cards/buttons).
+            if (view.background != null) {
+                if (nativeContour == null || contourWidth != width || contourHeight != height ||
+                    contourRadius != targetRadius || contourGlasmio != glasmio) {
+                    nativeContour = SystemUiGlassCurve.contour(
+                        width.toFloat(),
+                        height.toFloat(),
+                        targetRadius,
+                        slider = !glasmio,
+                        glasmio = glasmio,
+                    )
+                    contourWidth = width
+                    contourHeight = height
+                    contourRadius = targetRadius
+                    contourGlasmio = glasmio
+                    view.invalidate()
                 }
-            }
-            view.invalidate()
-        }
-
-        fun restore(view: View) {
-            clearCorners(view)
-            if (!adopted) return
-            adopted = false
-            write {
-                setters.forEachIndexed { index, setter -> setter.invoke(view, states[index]) }
-                if (skipDraw) view.setWillNotDraw(true)
-            }
-            material?.release()
-            material = null
-            view.invalidate()
-        }
-
-        private fun clearCorners(view: View) {
-            if (nativeContour != null) {
+            } else if (nativeContour != null) {
                 nativeContour = null
                 view.invalidate()
             }
+        }
+
+        fun clearCorners(view: View) {
+            scaledRadius = 0f
+            val hadContour = nativeContour != null
+            nativeContour = null
+            SystemUiNativePathGlass.clear(view)
             SystemUiNativeCorners.clear(view)
+            forgetOutlineNode(view)
+            if (hadContour) view.invalidate()
         }
 
         override fun onViewAttachedToWindow(view: View) = refresh(view)
         override fun onViewDetachedFromWindow(view: View) {
-            safe { restore(view) }
+            safe { clearCorners(view) }
             if (registration != null) return
             view.removeOnLayoutChangeListener(this)
             view.removeOnAttachStateChangeListener(this)
             bindings.remove(view)
-            glassFills.remove(view)
         }
-        override fun onLayoutChange(view: View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
+        override fun onLayoutChange(
+            view: View, l: Int, t: Int, r: Int, b: Int,
+            oldL: Int, oldT: Int, oldR: Int, oldB: Int,
+        ) {
             if (r - l != oldR - oldL || b - t != oldB - oldT) safe { update(view) }
         }
     }
 
     fun install() {
-        // safe {
-            // if (miHome) SystemUiFusionCardMotion.installProvider(service.classLoader!!, service)
-            // else SystemUiFusionCardMotion.installHost(service) { config?.enabled == true }
-        // }
+        SystemUiNativePathGlass.install()
+        installOutlineHook()
+
         val connect = object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) { safe { connect(p.thisObject as Context) } }
+            override fun beforeHookedMethod(p: MethodHookParam) {
+                safe { connect(p.thisObject as Context) }
+            }
         }
         XposedBridge.hookMethod(service.getDeclaredMethod("onCreate"), connect)
         world?.let {
             XposedBridge.hookMethod(it.getDeclaredMethod("onCreate", Bundle::class.java), connect)
         }
-        // Expanded cards use the stock material. Keep the old host hook available for development.
-        // if (!miHome) safe { installHostedCards() }
+        // Control Center -> tapped Fusion Device Center hosted card (`MLCardViewHostService`).
+        if (!miHome) safe { installHostedCards() }
+
         if (miHome) {
             val role = service.declaredClasses.single { it.simpleName == "BlurApplyType" && it.isEnum }
             val register = SystemUiMemberContract.unique(service, "registerBlurView", Void.TYPE, View::class.java, role, int)
@@ -269,7 +267,6 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                     }
                     val view = p.args[0] as View
                     safe {
-                        // if (kind == Surface.PANEL) SystemUiFusionCardMotion.registerRemotePanel(view)
                         val binding = bindings[view] ?: bind(view)
                         binding.register(kind, p.args[2] as Int)
                         binding.refresh(view)
@@ -277,84 +274,106 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                 }
             })
         }
-        for ((index, setter) in setters.withIndex()) {
-            XposedBridge.hookMethod(setter, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (writing || !onMain()) return
-                    val view = p.thisObject as View
-                    val binding = bindings[view]?.takeIf { it.adopted } ?: return
-                    val value = p.args[0] as Int
-                    if (value != binding.states[index]) {
-                        binding.states[index] = value
-                        binding.refresh(view)
-                    }
-                    p.args[0] = 0
-                }
 
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (writing || p.hasThrowable() || !connected || !onMain()) return
-                    val view = p.thisObject as View
-                    safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
-                }
-            })
-        }
-        runCatching {
-            val glass = SystemUiMemberContract.unique(native, "setMiGlass", Void.TYPE, FloatArray::class.java)
-            XposedBridge.hookMethod(glass, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (p.hasThrowable() || !connected || !onMain()) return
-                    val view = p.thisObject as View
-                    if (!bindings.containsKey(view) && (miHome || !inDeviceCenter(view))) return
-                    val token = p.args[0] as? FloatArray
-                    val fill = token?.takeIf { it.size == 42 && it.all(Float::isFinite) }
-                        ?.let { SystemUiPanelPalette.Colors(it).baseColor() }
-                    if (fill == null) glassFills.remove(view) else glassFills[view] = fill
-                    safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
-                }
-            })
-        }.onFailure { SystemUiGlass.diagnostic("fusion native glass colors: ${it.message}") }
-        if (!miHome) XposedBridge.hookAllMethods(native, "dispatchAttachedToWindow", object : XC_MethodHook() {
+        val stateChanged = object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
-                if (!p.hasThrowable() && connected && onMain()) safe { considerMiLink(p.thisObject as View) }
-            }
-        })
-        val styleChanged = object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (writing || p.hasThrowable() || !connected || !onMain()) return
+                if (p.hasThrowable() || !connected || SystemUiNativePathGlass.isWritingMode || !onMain()) return
                 val view = p.thisObject as View
                 safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
             }
         }
-        XposedBridge.hookMethod(native.getMethod("setBackgroundDrawable", Drawable::class.java), styleChanged)
-        XposedBridge.hookMethod(native.getMethod("setOutlineProvider", ViewOutlineProvider::class.java), styleChanged)
+        for (setter in setters) {
+            XposedBridge.hookMethod(setter, stateChanged)
+        }
+        runCatching {
+            val glass = SystemUiMemberContract.unique(native, "setMiGlass", Void.TYPE, FloatArray::class.java)
+            XposedBridge.hookMethod(glass, stateChanged)
+        }.onFailure { SystemUiGlass.diagnostic("fusion native glass hook: ${it.message}") }
+
+        if (!miHome) {
+            XposedBridge.hookAllMethods(native, "dispatchAttachedToWindow", object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (!p.hasThrowable() && connected && onMain()) safe { considerMiLink(p.thisObject as View) }
+                }
+            })
+        }
+        XposedBridge.hookMethod(native.getMethod("setBackgroundDrawable", Drawable::class.java), stateChanged)
+        XposedBridge.hookMethod(native.getMethod("setOutlineProvider", ViewOutlineProvider::class.java), stateChanged)
+
+        // Lightweight View.drawBackground hook with instant O(1) fast-path when untracked.
         val draw = SystemUiMemberContract.unique(native, "drawBackground", Void.TYPE, Canvas::class.java)
-        XposedBridge.framework().hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+        XposedBridge.framework().hook(draw)
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
             .intercept { chain ->
+                if (bindings.isEmpty()) return@intercept chain.proceed()
                 val view = chain.thisObject as View
                 val binding = bindings[view] ?: return@intercept chain.proceed()
                 val canvas = chain.args[0] as Canvas
-                val prepareBackground = setBackgroundBounds
-                if (binding.adopted && canvas.isHardwareAccelerated && prepareBackground != null &&
-                    (view !is ViewGroup || view.background != null)) {
-                    // View.drawBackground initializes the drawable's bounds and rebuilds its outline.
-                    // Replacing its paint must still initialize the clip used by the card's children.
-                    val ready = runCatching { prepareBackground.invoke(view) }
-                        .onFailure { SystemUiGlass.diagnostic("fusion background bounds: ${it.javaClass.simpleName}") }
-                        .isSuccess
-                    if (ready && binding.draw(view, canvas)) return@intercept null
-                }
                 val save = binding.clipBackground(view, canvas)
                 try { chain.proceed() } finally { if (save != null) canvas.restoreToCount(save) }
             }
-        val dispatch = SystemUiMemberContract.unique(ViewGroup::class.java, "dispatchDraw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(dispatch, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val view = p.thisObject as ViewGroup
-                val binding = bindings[view] ?: return
-                // A card without a drawable can bypass View.drawBackground entirely.
-                if (view.background == null) binding.draw(view, p.args[0] as Canvas)
-            }
-        })
+    }
+
+    private fun installOutlineHook() {
+        runCatching {
+            val publish = SystemUiMemberContract.unique(
+                RenderNode::class.java,
+                "setOutline",
+                Boolean::class.javaPrimitiveType,
+                Outline::class.java,
+            )
+            XposedBridge.hookMethod(publish, object : XC_MethodHook() {
+                override fun beforeHookedMethod(p: MethodHookParam) {
+                    if (nodeBindings.isEmpty() || !onMain()) return
+                    val state = nodeBindings[p.thisObject] ?: return
+                    val settings = config?.takeIf { it.enabled && it.systemUiShadeContinuousCorners } ?: return
+                    val host = state.host.get() ?: return
+                    val source = p.args[0] as? Outline ?: return
+                    if (!source.getRect(state.rect) || state.rect.isEmpty) return
+                    val radius = state.binding.scaledRadius.takeIf { it > 0f }
+                        ?: (source.radius * (settings.systemUiShadeCornerPercent / 100f))
+                    if (!radius.isFinite() || radius <= 0f) return
+                    val width = state.rect.width().toFloat()
+                    val height = state.rect.height().toFloat()
+                    val fitted = minOf(radius, minOf(width, height) * 0.5f)
+                    // Never publish a path outline while HWUI's rectangular MiGlass/blur pass is active.
+                    val pathSafe = SystemUiNativePathGlass.hasLayer(host) ||
+                        !SystemUiNativePathGlass.isRectangularNativeBlur(host)
+                    if (pathSafe) {
+                        val glasmio = settings.systemUiGlasmioCurve
+                        if (state.curveBounds != state.rect || state.curveRadius != fitted || state.glasmio != glasmio) {
+                            if (glasmio) {
+                                SystemUiGlasmioCurve.setContour(state.path, width, height, fitted)
+                            } else {
+                                state.path.set(SystemUiGlassCurve.contour(width, height, fitted, slider = true))
+                            }
+                            state.path.offset(state.rect.left.toFloat(), state.rect.top.toFloat())
+                            state.output.setPath(state.path)
+                            state.curveBounds.set(state.rect)
+                            state.curveRadius = fitted
+                            state.glasmio = glasmio
+                        }
+                    } else {
+                        state.curveRadius = Float.NaN
+                        state.output.setRoundRect(state.rect, fitted)
+                    }
+                    state.output.alpha = source.alpha
+                    p.args[0] = state.output
+                }
+            })
+        }.onFailure { SystemUiGlass.diagnostic("fusion outline hook: ${it.message}") }
+    }
+
+    private fun bindOutlineNode(view: View, binding: Binding) {
+        val node = getRenderNode?.let { runCatching { it.invoke(view) as? RenderNode }.getOrNull() } ?: return
+        if (nodeBindings[node]?.host?.get() === view) return
+        nodeBindings[node] = OutlineState(view, binding)
+        view.invalidateOutline()
+    }
+
+    private fun forgetOutlineNode(view: View) {
+        val node = getRenderNode?.let { runCatching { it.invoke(view) as? RenderNode }.getOrNull() } ?: return
+        if (nodeBindings.remove(node) != null) view.invalidateOutline()
     }
 
     private fun considerMiLink(view: View) {
@@ -378,12 +397,6 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
         }.single()
         val handoff = service.getDeclaredMethod(callback.name, View::class.java)
         XposedBridge.hookMethod(handoff, object : XC_MethodHook() {
-            // override fun beforeHookedMethod(p: MethodHookParam) {
-                // val root = p.args[0] as? ViewGroup ?: return
-                // // The native override stores this root solely to start and stop its fullscreen blur.
-                // // A control-center detail already has a backdrop owned by the secondary-panel router.
-                // if (SystemUiFusionCardMotion.takesHandoff(root)) p.result = null
-            // }
             override fun afterHookedMethod(p: MethodHookParam) {
                 if (p.hasThrowable() || !onMain()) return
                 val root = p.args[0] as? ViewGroup ?: return
@@ -391,8 +404,6 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                 if (resource(root) != "ml_key_event_layout" ||
                     window.title.toString() != "com.milink.card.frame.library.host.MLCard") return
                 hostedWindows[root] = Unit
-                // SystemUiFusionCardMotion.hosted(root)
-                // The window and some descendants can already be attached at this point.
                 val pendingViews = ArrayDeque<View>()
                 fun appendChildren(view: ViewGroup) {
                     for (i in 0 until minOf(view.childCount, 256 - pendingViews.size)) pendingViews.add(view.getChildAt(i))
@@ -406,7 +417,6 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
             }
         })
     }
-
 
     private fun bind(view: View, primaryPanel: Boolean = false): Binding = Binding(primaryPanel).also {
         bindings[view] = it
@@ -432,7 +442,6 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
         outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
         if (validOutline(view)) return true
-        // A transparent platform material can leave its outline on the original drawable.
         val fill = view.background as? GradientDrawable ?: return false
         if (fill.shape != GradientDrawable.RECTANGLE || fill.cornerRadius <= 0f) return false
         outline.setRoundRect(0, 0, view.width, view.height, fill.cornerRadius)
@@ -459,8 +468,7 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
         repeat(24) {
             val ancestor = parent as? ViewGroup ?: return false
             if (hostedWindows.containsKey(ancestor)) return true
-            // if (panelHost?.isInstance(ancestor) == true) return true
-            if (panelHost?.isInstance(ancestor) == true) return false
+            if (panelHost?.isInstance(ancestor) == true) return true
             if (inWorld && worldRoot?.isInstance(ancestor) == true && resource(ancestor) == "fragment_content") return true
             parent = ancestor.parent
         }
@@ -472,17 +480,25 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
     private fun connect(context: Context) {
         if (connected) return
         val app = context.applicationContext ?: context
-        app.registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                val extras = intent.extras ?: return
-                if (extras.getString(ConfigContract.KEY_PACKAGE) != SYSTEM_UI ||
-                    !extras.containsKey(ConfigContract.KEY_REVISION)) return
-                HookConfigReader.acceptPushedConfig(SYSTEM_UI, GlassConfig.fromBundle(extras),
-                    revision = extras.getLong(ConfigContract.KEY_REVISION))
-                apply(HookConfigReader.startupSnapshot(SYSTEM_UI))
-            }
-        }, IntentFilter(ConfigContract.ACTION_CONFIG_RESPONSE), ConfigContract.CONFIG_SYNC_PERMISSION,
-            null, Context.RECEIVER_EXPORTED)
+        app.registerReceiver(
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val extras = intent.extras ?: return
+                    if (extras.getString(ConfigContract.KEY_PACKAGE) != SYSTEM_UI ||
+                        !extras.containsKey(ConfigContract.KEY_REVISION)) return
+                    HookConfigReader.acceptPushedConfig(
+                        SYSTEM_UI,
+                        GlassConfig.fromBundle(extras),
+                        revision = extras.getLong(ConfigContract.KEY_REVISION),
+                    )
+                    apply(HookConfigReader.startupSnapshot(SYSTEM_UI))
+                }
+            },
+            IntentFilter(ConfigContract.ACTION_CONFIG_RESPONSE),
+            ConfigContract.CONFIG_SYNC_PERMISSION,
+            null,
+            Context.RECEIVER_EXPORTED,
+        )
         connected = true
         HookConfigReader.readFreshAsync(app, SYSTEM_UI, ::apply)
     }
@@ -490,15 +506,11 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
     private fun apply(value: GlassConfig?) {
         if (config == value) return
         config = value
+        SystemUiGlass.syncExternalConfig(value)
         bindings.entries.toList().forEach { (view, binding) -> safe { binding.update(view) } }
     }
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
-
-    private fun write(block: () -> Unit) {
-        writing = true
-        try { block() } finally { writing = false }
-    }
 
     private fun safe(block: () -> Unit) {
         runCatching(block).onFailure { SystemUiGlass.diagnostic("fusion detail material: ${it.javaClass.simpleName}") }
@@ -532,4 +544,3 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
         }
     }
 }
-

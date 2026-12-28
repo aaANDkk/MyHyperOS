@@ -103,13 +103,20 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.2 更新内容
-            - **修复主题破解不生效**：严格按照 `HyperOS主题破解 1.0` 的 DexKit 查询语义改为字符串包含匹配（原版默认 `SIMILAR_REGEX`）
-            - **保持与原版一致的 4 个作用域**：系统框架（`system`）、主题壁纸、智能助理、系统桌面
-            - **主题破解默认启用**：与原版 APK 一致；仍可在「系统框架」页面关闭
-            - **主题破解覆盖**：系统框架 DRM、主题壁纸购买/大图标授权、智能助理付费小组件、系统桌面付费小组件
-            - **系统桌面圆角/玻璃 hook 已移除**：只保留主题破解里的桌面付费小组件 hook
-            - **超级岛音乐封面、控制中心展开媒体大卡封面、手电筒焦点通知**：继续使用连续圆角修复
+            ### v1.5.3 更新内容
+            - **融合设备中心全链路 Glasmio G2 连续圆角修复**：新增 `com.milink.service`（设备互联服务）作用域并接入 `com.milink.service:ui` 与 `com.xiaomi.smarthome`，修复控制中心点击融合设备中心弹出的托管卡片及进入融合设备中心主页后的全部卡片/按钮圆角；在保留 HyperOS 4 原生 `MiGlass` 液态玻璃（`MiDrawGlassPath` PATH_MODE）不退化的前提下应用 Glasmio G2 曲线与圆角缩放，同时在「重启系统界面」时自动联动重载设备互联服务
+            - **手电筒专属焦点通知 Glasmio 连续圆角修复**：
+              - 修复 `ModuleBackgroundViewHolder` / `ModuleTinyBackgroundViewHolder` 中手电筒 `colorBg: "#1A1A1A"` 作用在子视图 `focus_notify_bg_image`（`ColorDrawable`）上导致原先仅处理 `GradientDrawable` 直接跳过的问题，精准裁剪 `focus_notify_bg_image` 与 `focus_container` 为 Glasmio G2 连续曲线并同步圆角缩放
+              - 同步修复系统界面 `FocusNotificationGlassCustomBgEffect` / `BloomStrokeRenderEffectApplier`（`bloom_stroke.sksl`）传入未缩放 `getMaxRadius()` 的问题，让手电筒焦点通知边缘流光与 Glasmio 圆角严丝合缝
+            - **系统级 Hook 性能极致优化（已触达理论最低开销）**：
+              - 彻底移除系统界面中 **11 个**纯圆角模式下完全空跑的全局/插件 Hook（`SystemUiControlBlend` 5 个全局 `View` Hook + `ShadeWindowBlurControllerImpl`、`View.setOutlineProvider`/`setClipToOutline`/`onWindowVisibilityChanged`、`SystemUiThemeMaterial` 2 个 Hook + 2 处 AOT 反优化、`StatusBarStateControllerImpl.setState`）
+              - 为 `SystemUiGlass.Plate.onPreDraw` 与 `SystemUiNativePathGlass` 引入 O(1) 脏标记快路径，120Hz 稳态滑动控制中心/通知中心时彻底零反射、零 `getOutline()` 查询、零对象分配
+              - 移除无用的控制中心布局蓝图 `SystemUiControlOrder` 后台线程、`Settings.Secure` 监听及每次切开关时的主线程 64×64 Bitmap 图标抓取与 Binder IPC
+              - 精简重构 `SystemUiFusionDetailMaterial`，去除死代码与全局 `ViewGroup.dispatchDraw` Hook
+            - **保持主题破解代码原样未动**
+
+            ### LSPosed 作用域提示
+            - 新增融合设备中心圆角需在 LSPosed 中勾选 **设备互联服务（`com.milink.service`）**（模块已写入推荐作用域列表，更新后可一键自动勾选并重启系统界面）
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）

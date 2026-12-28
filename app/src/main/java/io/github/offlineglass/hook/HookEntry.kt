@@ -6,6 +6,8 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.ViewGroup
 import io.github.offlineglass.hook.adapters.TargetAdapterRegistry
+import io.github.offlineglass.hook.adapters.systemui.FusionProcessReload
+import io.github.offlineglass.hook.adapters.systemui.SystemUiFusionDetailMaterial
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
@@ -16,6 +18,18 @@ import io.github.offlineglass.targets.XiaomiSystemTargets
 class HookEntry {
     fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (!XiaomiSystemTargets.isAvailable(lpparam.packageName)) return
+        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI &&
+            XiaomiSystemTargets.isAvailable("com.android.systemui")) {
+            val miHome = lpparam.packageName == FusionProcessReload.MI_HOME && lpparam.processName == lpparam.packageName
+            val fusionService = lpparam.packageName == FusionProcessReload.MI_LINK && lpparam.processName == FusionProcessReload.MI_LINK_UI
+            if (miHome || fusionService) {
+                runCatching { FusionProcessReload.install(lpparam.packageName, lpparam.processName) }
+                    .onFailure { XposedBridge.log("MyHyperOS fusion reload contract unavailable: $it") }
+                runCatching { SystemUiFusionDetailMaterial(lpparam.classLoader, miHome = miHome).install() }
+                    .onFailure { XposedBridge.log("MyHyperOS fusion detail corner hook unavailable: $it") }
+            }
+            if (fusionService) return
+        }
         if (lpparam.packageName == "com.miui.securitycenter") {
             if (lpparam.processName == "com.miui.securitycenter:ui") runCatching {
                 io.github.offlineglass.hook.adapters.securitycenter.SidebarGlass.install(lpparam.classLoader)

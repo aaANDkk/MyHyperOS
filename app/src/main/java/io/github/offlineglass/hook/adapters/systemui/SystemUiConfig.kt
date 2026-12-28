@@ -17,7 +17,6 @@ internal object SystemUiConfig {
     private const val PACKAGE = "com.android.systemui"
     @Volatile var islandEnabled = false
         private set
-    private var islandAudio = false
     private var connected = false
 
     fun connect(context: Context) {
@@ -44,11 +43,9 @@ internal object SystemUiConfig {
         }, IntentFilter(ConfigContract.ACTION_CONFIG_RESPONSE), ConfigContract.CONFIG_SYNC_PERMISSION,
             Handler(Looper.getMainLooper()), Context.RECEIVER_EXPORTED)
         connected = true
-        SystemUiControlArrangement.connect(context)
         runCatching { apply(HookConfigReader.readStartupConfig(context, PACKAGE)) }
-            .onFailure { XposedBridge.log("LiquidTab SystemUI startup config failed: $it") }
+            .onFailure { XposedBridge.log("MyHyperOS SystemUI startup config failed: $it") }
         HookConfigReader.requestConfigSync(context, PACKAGE, ::apply)
-        SystemUiControlOrder.connect(context)
     }
 
     private fun apply(value: GlassConfig?) {
@@ -56,23 +53,13 @@ internal object SystemUiConfig {
         val island = config?.let { it.enabled && it.systemUiIslandEnabled } == true
         if (islandEnabled != island) {
             islandEnabled = island
-            android.util.Log.i("LiquidTab-SystemUI", "island enabled=$island")
+            android.util.Log.i("MyHyperOS-SystemUI", "island enabled=$island")
         }
-        val audio = islandEnabled && config?.systemUiIslandAudio == true
         SystemUiGlass.applyConfig(config)
         SystemUiUnifiedNotifTint.configure(config?.let { it.enabled && it.systemUiUnifyFocusMediaTint } == true)
-        SystemUiControlArrangement.configure(config?.takeIf { it.enabled }?.systemUiControlArrangement.orEmpty())
-        SystemUiFusionLayout.configurePreview(config?.takeIf { it.enabled }?.systemUiFusionPreviewCount ?: 0)
         SystemUiIslandShape.configure(
             continuous = islandEnabled && config?.systemUiIslandContinuousCorners == true,
             alwaysStroke = islandEnabled && config?.systemUiIslandAlwaysStroke == true,
         )
-        if (audio != islandAudio) {
-            islandAudio = audio
-            runCatching { SystemUiIslandAudio.configure(audio) }
-                .onFailure { XposedBridge.log("LiquidTab island audio configuration failed: $it") }
-        }
-        SystemUiGestureHint.configure(config?.let { it.enabled && it.gestureHint } == true,
-            hideInApp = config?.gestureHintAutoHide == true, follow = config?.gestureHintFollowWindow != false)
     }
 }

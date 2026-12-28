@@ -67,16 +67,22 @@ internal object SystemUiNativePathGlass {
     private val sources = WeakHashMap<View, WeakReference<View>>()
     private val layers = WeakHashMap<View, Layer>()
     private val owners = WeakHashMap<RenderNode, Layer>()
+    private val dirtyViews = WeakHashMap<View, Boolean>()
     private val outline = Outline()
     private val rect = Rect()
     private var contract: Contract? = null
+    private var installed = false
     private var writingMode = false
+    val isWritingMode: Boolean get() = writingMode
     private var recordings = 0
     private var mediaAtlasBuilds = 0
     private val seen = sortedSetOf<String>()
 
+    fun consumeDirty(view: View): Boolean = dirtyViews.remove(view) == true
+
     fun install() {
-        if (android.os.Build.VERSION.SDK_INT < 34) return // PathIterator capability.
+        if (installed || android.os.Build.VERSION.SDK_INT < 34) return // PathIterator capability.
+        installed = true
         val hooks = mutableListOf<XC_MethodHook.Unhook>()
         runCatching {
             val api = Contract()
@@ -84,7 +90,7 @@ internal object SystemUiNativePathGlass {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (!onMain() || p.hasThrowable()) return
                     val view = p.thisObject as View
-                    val value = SystemUiControlBlend.publishedGlass(view, p.args[0] as? FloatArray)
+                    val value = p.args[0] as? FloatArray
                     if (value == null || value.size != TOKEN_SIZE || !value.all { it.isFinite() } ||
                         value[EDGE_WIDTH] <= 0f || value[EDGE_POWER] <= 0f) {
                         tokens.remove(view)
@@ -92,7 +98,10 @@ internal object SystemUiNativePathGlass {
                         return
                     }
                     val existing = tokens[view]
-                    if (existing == null || !existing.contentEquals(value)) tokens[view] = value.copyOf()
+                    if (existing == null || !existing.contentEquals(value)) {
+                        tokens[view] = value.copyOf()
+                        dirtyViews[view] = true
+                    }
                 }
             })
             hooks += XposedBridge.hookMethod(api.selectSource, object : XC_MethodHook() {
@@ -100,14 +109,23 @@ internal object SystemUiNativePathGlass {
                     if (!onMain() || p.hasThrowable()) return
                     val view = p.thisObject as View
                     val source = p.args[0] as? View
-                    if (source == null) sources.remove(view)
-                    else if (sources[view]?.get() !== source) sources[view] = WeakReference(source)
+                    if (source == null) {
+                        if (sources.remove(view) != null) dirtyViews[view] = true
+                    } else if (sources[view]?.get() !== source) {
+                        sources[view] = WeakReference(source)
+                        dirtyViews[view] = true
+                    }
                 }
             })
             hooks += XposedBridge.hookMethod(api.setMode, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     if (!onMain() || writingMode) return
-                    if (p.args[0] != BACKGROUND_MODE) drop(p.thisObject as View)
+                    val view = p.thisObject as View
+                    if (p.args[0] != BACKGROUND_MODE) {
+                        if (layers.containsKey(view)) drop(view)
+                    } else {
+                        dirtyViews[view] = true
+                    }
                 }
             })
             hooks += XposedBridge.hookMethod(api.beginRecording, object : XC_MethodHook() {
@@ -122,6 +140,7 @@ internal object SystemUiNativePathGlass {
             })
             contract = api
         }.onFailure { error ->
+            installed = false
             hooks.forEach { it.unhook() }
             SystemUiGlass.diagnostic("native path glass contract: ${error.javaClass.simpleName}: ${error.message}")
         }
@@ -140,7 +159,7 @@ internal object SystemUiNativePathGlass {
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
 
-    fun update(view: View): Boolean {
+    fun update(view: View, radiusOverride: Float? = null, sliderOverride: Boolean? = null): Boolean {
         val api = contract ?: return false
         val params = tokens[view]
         if (params == null || !view.isAttachedToWindow || !view.isShown || !view.isHardwareAccelerated ||
@@ -157,10 +176,14 @@ internal object SystemUiNativePathGlass {
         outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
         var nativeRadius = outline.radius
-        val launch = SystemUiGlass.launchShape(view)
+        val launch = if (radiusOverride == null) SystemUiGlass.launchShape(view) else null
         var rectangular = outline.getRect(rect)
         if (launch != null) {
             rect.set(launch.left, 0, launch.left + launch.width, launch.height)
+        } else if (radiusOverride != null && (!rectangular || rect.isEmpty) && view.width > 0 && view.height > 0) {
+            rect.set(0, 0, view.width, view.height)
+            nativeRadius = radiusOverride
+            rectangular = true
         } else if ((!rectangular || rect.isEmpty || !nativeRadius.isFinite() || nativeRadius <= 0f) &&
             view.width > 0 && view.height > 0) {
             // Control Center sliders keep their rounded outline on toggle_slider_inner
@@ -178,27 +201,46 @@ internal object SystemUiNativePathGlass {
                 }
             }
         }
-        if ((!rectangular && launch == null) || rect.isEmpty || !nativeRadius.isFinite() ||
-            (nativeRadius <= 0f && launch == null && existing == null && !SystemUiControlGeometry.hasFusionRadius(view)) ||
+        if ((!rectangular && launch == null) || rect.isEmpty || (!nativeRadius.isFinite() && radiusOverride == null) ||
+            (radiusOverride == null && nativeRadius <= 0f && launch == null && existing == null && !SystemUiControlGeometry.hasFusionRadius(view)) ||
             rect.width() > ATLAS_LIMIT || rect.height() > ATLAS_LIMIT) {
             clear(view)
             return false
         }
         // A true circle has continuous curvature already.
-        if (SystemUiGlass.circular(view)) {
+        if (radiusOverride == null && SystemUiGlass.circular(view)) {
             clear(view)
             return false
         }
         val width = rect.width().toFloat()
         val height = rect.height().toFloat()
-        val radius = SystemUiMaterial.fittedRadius(width, height, launch?.topRadius ?:
-            SystemUiGlass.scaledCornerRadius(view, SystemUiControlGeometry.nativeCardRadius(view) ?: nativeRadius))
+        val radius = SystemUiMaterial.fittedRadius(
+            width,
+            height,
+            radiusOverride ?: launch?.topRadius ?: SystemUiGlass.scaledCornerRadius(
+                view,
+                SystemUiControlGeometry.nativeCardRadius(view) ?: nativeRadius,
+            ),
+        )
+        if (radius <= 0f) {
+            clear(view)
+            return false
+        }
         val bottomRadius = launch?.let { SystemUiMaterial.fittedRadius(width, height, it.bottomRadius) } ?: radius
         val layer = existing ?: Layer(api, api.getNode.invoke(view) as RenderNode, role(view))
         val source = sources[view]?.get()
         try {
-            layer.update(rect, radius, bottomRadius, SystemUiGlass.usesSliderCurve(view),
-                SystemUiGlass.preservesNativeRadius(view), params, source, api.smallBlur.getInt(view), api.bigBlur.getInt(view))
+            layer.update(
+                rect,
+                radius,
+                bottomRadius,
+                sliderOverride ?: SystemUiGlass.usesSliderCurve(view),
+                if (radiusOverride != null) false else SystemUiGlass.preservesNativeRadius(view),
+                params,
+                source,
+                api.smallBlur.getInt(view),
+                api.bigBlur.getInt(view),
+            )
             if (existing == null) {
                 layers[view] = layer
                 layer.host.get()?.let { owners[it] = layer }
