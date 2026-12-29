@@ -144,7 +144,15 @@ internal object SystemUiNativePathGlass {
                     if (!onMain() || writingMode || p.hasThrowable()) return
                     val view = p.thisObject as View
                     if (p.args[0] == BACKGROUND_MODE) {
-                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
+                        if (SystemUiIslandExpanded.isTracked(view)) {
+                            SystemUiIslandExpanded.onNativeGlassStateChanged(view)
+                        } else if (layers.containsKey(view) && view.isAttachedToWindow &&
+                            view.isShown && view.width > 0 && view.height > 0
+                        ) {
+                            // Re-suppress native rectangular pass immediately so a view with an
+                            // active PATH_MODE layer never flashes double glass for 1 frame.
+                            runCatching { update(view) }
+                        }
                     }
                 }
             })

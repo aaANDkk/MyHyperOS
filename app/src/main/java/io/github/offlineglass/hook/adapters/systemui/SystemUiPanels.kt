@@ -158,6 +158,45 @@ internal object SystemUiPanels {
                     }
                 }
             }))
+            // Ensure the Control Center square media card (`media_player`) keeps its active
+            // PATH_MODE liquid glass synchronously on the exact frame the expanded panel hides.
+            runCatching {
+                val mediaCtrl = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.media.MediaPanelController",
+                    false,
+                    loader,
+                )
+                val onVis = mediaCtrl.getDeclaredMethod(
+                    "onSecondaryVisible",
+                    Boolean::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ).apply { isAccessible = true }
+                val getParams = type.getMethod("getPanelParams")
+                val paramsCls = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.MediaPanelParams",
+                    false,
+                    loader,
+                )
+                val getFromView = paramsCls.getMethod("getFromView")
+                val fromViewCls = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.MediaFromView",
+                    false,
+                    loader,
+                )
+                val getContentView = fromViewCls.getMethod("getContentView")
+                handles.add(XposedBridge.hookMethod(onVis, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable() || p.args[0] == true) return
+                        runCatching {
+                            val params = getParams.invoke(p.thisObject) ?: return@runCatching
+                            if (!paramsCls.isInstance(params)) return@runCatching
+                            val fromView = getFromView.invoke(params) ?: return@runCatching
+                            val content = getContentView.invoke(fromView) as? View ?: return@runCatching
+                            SystemUiGlass.syncMediaCardSurface(content)
+                        }
+                    }
+                }))
+            }
         }
         install("side volume geometry and blur") { SystemUiVolumePopup.install(loader, handles) }
         install("volume window") {

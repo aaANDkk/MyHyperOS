@@ -11,8 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
-import android.graphics.Paint
-import android.graphics.PorterDuff
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -35,15 +34,18 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
- * Clean, hardware-bitmap-safe ambient-light + optimized color extraction:
+ * Faithful port of XiaomiHelper's media ambient light (`AmbientLight.kt` +
+ * `MediaControlBgFactory.kt`), cleanly adapted to MyHyperOS:
  *  1. Notification Center media card (`MiuiMediaViewControllerImpl`):
- *     Installs our high-efficiency `AmbientLightDrawable` clipped strictly to Glasmio G2
- *     continuous-curvature corners (`GlasmioAmbientOutline`), synced live with `mediaBg`.
+ *     Exact XiaomiHelper lifecycle, `LayoutParams(0, 0)` + `ConstraintSet` to `PARENT_ID`,
+ *     exact `updateNotificationMode`, exact `getMainColorHCT` (64x64) & `extractArtworkAmbientColor`
+ *     (48x48, hardware-bitmap-safe), plus exact corner matching to `mediaBg` (Glasmio G2 when
+ *     `SystemUiGlass.usesPanelRadius(original)` is active, stock `RoundRect` otherwise — zero
+ *     90-degree square corners on phone or tablet lockscreen).
  *  2. Super Island media card (`MiuiIslandMediaViewBinderImpl`):
- *     Preserves HyperOS 4's native `MusicBgView` (which already matches our Glasmio expanded
- *     island corners AND stretches cleanly in full color during pull-down-to-mini-window!),
- *     and injects our 48x48 HSV 12-hue-bucket dominant color directly into
- *     `MusicBgView.setGradientColor(int, int[])` whenever optimized color extraction is enabled.
+ *     Preserves HyperOS 4's native `MusicBgView` (which natively matches our Glasmio expanded
+ *     island corners and stretches cleanly in pull-down mini-window) and injects XiaomiHelper's
+ *     48x48 optimized dominant color into `MusicBgView.setGradientColor` when optimized color is ON.
  */
 internal object SystemUiMediaAmbientLight {
     private const val SYSTEM_UI = "com.android.systemui"
@@ -52,12 +54,19 @@ internal object SystemUiMediaAmbientLight {
     private const val MIN_AMBIENT_ALPHA = 0x40
     private const val MIN_AMBIENT_SATURATION = 0.12f
 
+    // androidx.constraintlayout.widget.ConstraintSet edge constants
+    private const val CS_PARENT_ID = 0
+    private const val CS_TOP = 3
+    private const val CS_BOTTOM = 4
+    private const val CS_START = 6
+    private const val CS_END = 7
+
     private val main = Handler(Looper.getMainLooper())
     private val players = CopyOnWriteArrayList<Player>()
     private val ncOwners = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val diOwners = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val diRequestSeq = WeakHashMap<Any, Long>()
-    private val artworkColorCache = WeakHashMap<Icon, Int>()
+    private val artworkAmbientColorMap = WeakHashMap<Icon, Int>()
 
     private var classLoader: ClassLoader? = null
     private var ncHooked = false
@@ -66,28 +75,11 @@ internal object SystemUiMediaAmbientLight {
     @Volatile private var ncEnabled = false
     @Volatile private var colorOpt = true
 
-    // Lazy single daemon thread created ONLY when color extraction actually runs.
     private val worker by lazy {
         Executors.newSingleThreadExecutor { task ->
             Thread(task, "MyHyperOS-AmbientColor").apply { isDaemon = true }
         }
     }
-
-    // Reusable 48x48 color-extraction scratch buffers (zero per-track heap allocations)
-    private val extractLock = Any()
-    private val sampleBitmap by lazy {
-        Bitmap.createBitmap(AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
-    }
-    private val sampleCanvas by lazy { Canvas(sampleBitmap) }
-    private val samplePaint by lazy { Paint(Paint.FILTER_BITMAP_FLAG) }
-    private val samplePixels by lazy { IntArray(AMBIENT_SAMPLE_SIZE * AMBIENT_SAMPLE_SIZE) }
-    private val bucketWeights by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
-    private val bucketRed by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
-    private val bucketGreen by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
-    private val bucketBlue by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
-    private val sampleHsv by lazy { FloatArray(3) }
-    private val sampleBounds = Rect(0, 0, AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE)
-    private val savedBounds = Rect()
 
     fun install(loader: ClassLoader) {
         classLoader = loader
@@ -123,17 +115,15 @@ internal object SystemUiMediaAmbientLight {
             }
         }
         if (colorChanged) {
-            synchronized(artworkColorCache) { artworkColorCache.clear() }
+            synchronized(artworkAmbientColorMap) { artworkAmbientColorMap.clear() }
             players.forEach { player ->
                 val owner = player.owner.get() ?: return@forEach
                 val ctx = ncContext?.get(owner) as? Context ?: return@forEach
                 val media = ncMediaData?.get(owner) ?: return@forEach
                 val pkg = fldPackageName?.get(media) as? String ?: return@forEach
                 val artwork = fldArtwork?.get(media) as? Icon
-                val fallbackDrawable = ncArtworkDrawable?.get(owner) as? Drawable
-                updateColor(player, ctx, media, pkg, artwork, fallbackDrawable, force = true)
+                updateColor(player, ctx, media, pkg, artwork, force = true)
             }
-            // Refresh native Super Island MusicBgView colors immediately on live toggle.
             diOwners.toList().forEach { binder ->
                 val media = diMediaData?.get(binder) ?: return@forEach
                 val artDrawable = diArtworkDrawable?.get(binder) as? Drawable
@@ -167,7 +157,7 @@ internal object SystemUiMediaAmbientLight {
     }
 
     // -------------------------------------------------------------------------
-    // Cached reflection handles
+    // Reflection handles (matching XiaomiHelper)
     // -------------------------------------------------------------------------
     private val clzMediaData by lazy {
         loadClass("com.android.systemui.media.controls.shared.model.MediaData")
@@ -177,9 +167,7 @@ internal object SystemUiMediaAmbientLight {
     private val fldPackageName by lazy { resolveField(clzMediaData, "packageName") }
     private val clzMiPalette by lazy { loadClass("miuix.mipalette.MiPalette") }
     private val metGetMainColorHCT by lazy {
-        runCatching {
-            clzMiPalette?.getMethod("getMainColorHCT", Bitmap::class.java)
-        }.getOrNull()
+        runCatching { clzMiPalette?.getMethod("getMainColorHCT", Bitmap::class.java) }.getOrNull()
     }
     private val metDrawable2Bitmap by lazy {
         runCatching {
@@ -191,7 +179,7 @@ internal object SystemUiMediaAmbientLight {
             )
         }.getOrNull()
     }
-    private val metAcquireAppIcon by lazy {
+    private val metAcquireApplicationIcon by lazy {
         runCatching {
             loadClass("com.android.systemui.statusbar.notification.utils.NotificationUtil")
                 ?.declaredMethods
@@ -213,11 +201,11 @@ internal object SystemUiMediaAmbientLight {
     private var ncContext: Field? = null
     private var ncMediaData: Field? = null
     private var ncArtworkUpdated: Field? = null
-    private var ncArtworkDrawable: Field? = null
     private var ncFullAodController: Field? = null
     private var ncMediaBgField: Field? = null
 
     private var diHolder: Field? = null
+    private var diDummyHolder: Field? = null
     private var diContext: Field? = null
     private var diMediaData: Field? = null
     private var diArtworkDrawable: Field? = null
@@ -255,8 +243,11 @@ internal object SystemUiMediaAmbientLight {
         return null
     }
 
+    private fun isSystemInDarkMode(context: Context): Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     // -------------------------------------------------------------------------
-    // Notification Center Player & Background state
+    // Player & Background state (mirroring XiaomiHelper)
     // -------------------------------------------------------------------------
     private class Player(owner: Any) {
         val owner = WeakReference(owner)
@@ -270,22 +261,21 @@ internal object SystemUiMediaAmbientLight {
         val animateMain get() = playing && !inFullAod
 
         fun nextRequest(): Long = ++request
-        fun accepts(token: Long) = request == token && owner.get() != null
+        fun accepts(result: Long): Boolean = request == result && owner.get() != null
 
         fun updatePlayback() {
-            main?.drawable?.let { if (animateMain) it.resume() else it.pause() }
+            main?.drawable?.apply {
+                if (animateMain) resume() else pause()
+            }
         }
     }
 
     private class Background(
         holder: Any,
-        original: View,
         overlay: ImageView,
-        private val layoutSync: View.OnLayoutChangeListener,
         private val onInvalidateClip: () -> Unit,
     ) {
         val holder = WeakReference(holder)
-        val original = WeakReference(original)
         val overlay = WeakReference(overlay)
         val drawable: AmbientLightDrawable? get() = overlay.get()?.drawable as? AmbientLightDrawable
 
@@ -299,7 +289,6 @@ internal object SystemUiMediaAmbientLight {
 
         fun restore() {
             drawable?.stop()
-            original.get()?.removeOnLayoutChangeListener(layoutSync)
             overlay.get()?.let {
                 it.setImageDrawable(null)
                 (it.parent as? ViewGroup)?.removeView(it)
@@ -307,105 +296,8 @@ internal object SystemUiMediaAmbientLight {
         }
     }
 
-    /**
-     * Hardware-accelerated Canvas.clipPath() holder for exact Glasmio G2 continuous corners.
-     * Android's Outline.canClip() returns false for Outline.setPath() (MODE_PATH), so clipToOutline
-     * silently leaves 90-degree square corners! Clipping directly in Canvas.clipPath() matches
-     * SystemUiNativePathGlass pixel-for-pixel on both phones and tablets (lockscreen & shade).
-     */
-    private class GlasmioClipCache(
-        private val original: View,
-    ) {
-        private val probe = Outline()
-        private val probeRect = Rect()
-        private var cachedDimenId = -1
-        private var cachedW = -1f
-        private var cachedH = -1f
-        private var cachedR = -1f
-        private var cachedContinuous = false
-        private var cachedGlasmio = false
-        private var cachedPath: android.graphics.Path? = null
-        private var dirty = true
-
-        fun invalidate() {
-            dirty = true
-        }
-
-        fun effectiveHeight(view: View, canvasClipBottom: Int): Int {
-            var h = view.height
-            if (canvasClipBottom in 1 until h) h = canvasClipBottom
-            probe.setEmpty()
-            runCatching { original.outlineProvider?.getOutline(original, probe) }
-            if (!probe.isEmpty && probe.getRect(probeRect) && probeRect.bottom in 1 until h) {
-                h = probeRect.bottom
-            }
-            return h
-        }
-
-        fun radiusFor(view: View, effW: Float, effH: Float): Float =
-            readFittedRadius(view, effW, effH)
-
-        fun path(view: View, effW: Float, effH: Float): android.graphics.Path? {
-            if (effW <= 0f || effH <= 0f) return null
-            val config = SystemUiGlass.config
-            val continuous = config?.let { it.enabled && it.systemUiShadeContinuousCorners } ?: true
-            val glasmio = config?.systemUiGlasmioCurve ?: true
-            val radius = readFittedRadius(view, effW, effH)
-            if (radius <= 0f) return null
-            if (!dirty && cachedPath != null && cachedW == effW && cachedH == effH &&
-                cachedR == radius && cachedContinuous == continuous && cachedGlasmio == glasmio
-            ) {
-                return cachedPath
-            }
-            val built = if (continuous) {
-                SystemUiGlassCurve.contour(effW, effH, radius, slider = false, glasmio = glasmio)
-            } else {
-                android.graphics.Path().apply {
-                    addRoundRect(0f, 0f, effW, effH, radius, radius, android.graphics.Path.Direction.CW)
-                }
-            }
-            cachedPath = built
-            cachedW = effW
-            cachedH = effH
-            cachedR = radius
-            cachedContinuous = continuous
-            cachedGlasmio = glasmio
-            dirty = false
-            return built
-        }
-
-        private fun readFittedRadius(view: View, w: Float, h: Float): Float {
-            val liveGlassRadius = runCatching { SystemUiGlass.radius(original) }.getOrDefault(0f)
-            if (liveGlassRadius.isFinite() && liveGlassRadius > 0f) {
-                return SystemUiMaterial.fittedRadius(w, h, liveGlassRadius)
-            }
-            val res = view.resources
-            var id = cachedDimenId
-            if (id < 0) {
-                id = res.getIdentifier("notification_item_bg_radius", "dimen", view.context.packageName)
-                cachedDimenId = id
-            }
-            var raw = if (id != 0) runCatching { res.getDimension(id) }.getOrDefault(0f) else 0f
-            if (!raw.isFinite() || raw <= 0f) {
-                probe.setEmpty()
-                runCatching { original.outlineProvider?.getOutline(original, probe) }
-                if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) {
-                    raw = probe.radius
-                }
-            }
-            if (!raw.isFinite() || raw <= 0f) return 0f
-            val config = SystemUiGlass.config
-            val scale = if (config?.enabled == true) {
-                (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
-            } else {
-                1f
-            }
-            return SystemUiMaterial.fittedRadius(w, h, raw * scale)
-        }
-    }
-
     // -------------------------------------------------------------------------
-    // Notification Center media hooks
+    // Notification Center hooks (exact XiaomiHelper hooks)
     // -------------------------------------------------------------------------
     private fun hookNotificationCenter(loader: ClassLoader) {
         val type = Class.forName(
@@ -417,7 +309,6 @@ internal object SystemUiMediaAmbientLight {
         ncContext = resolveField(type, "context")
         ncMediaData = resolveField(type, "mediaData")
         ncArtworkUpdated = resolveField(type, "isArtWorkUpdate")
-        ncArtworkDrawable = resolveField(type, "artWorkDrawable")
         ncFullAodController = resolveField(type, "fullAodController")
         val holderCls = Class.forName(
             "com.android.systemui.statusbar.notification.mediacontrol.MiuiMediaViewHolder",
@@ -498,25 +389,23 @@ internal object SystemUiMediaAmbientLight {
         updateNotificationMode(controller, player)
         if (media != null) {
             val updated = boundMedia != null && ncArtworkUpdated?.get(controller) == true
-            val fallbackDrawable = ncArtworkDrawable?.get(controller) as? Drawable
-            updateMedia(player, ncContext?.get(controller) as? Context, media, fallbackDrawable, updated)
+            updateMedia(player, ncContext?.get(controller) as? Context, media, updated)
         }
     }
 
     private fun updateNotificationMode(controller: Any, player: Player) {
-        val ctx = ncContext?.get(controller) as? Context ?: return
+        val context = ncContext?.get(controller) as? Context ?: return
         val fullAod = ncFullAodController?.get(controller)?.let { runCatching { lazyGet?.invoke(it) }.getOrNull() }
-        val inDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        // HyperOS 4 liquid-glass / blur notification cards use white text on dark translucent glass
-        // even in daytime light mode, so follow SystemUiGlass.darkSurface(mediaBg) for vibrant glow.
-        val glassDark = player.main?.original?.get()?.let { SystemUiGlass.darkSurface(it) } ?: false
-        val dark = player.inFullAod || inDark || glassDark ||
+        val dark = player.inFullAod || isSystemInDarkMode(context) ||
             (fullAod != null && runCatching { enableFullAod?.get(fullAod) }.getOrNull() == true)
-        player.main?.drawable?.setLightMode(!dark)
+        player.main?.drawable?.apply {
+            setLightMode(!dark)
+            invalidateSelf()
+        }
     }
 
     // -------------------------------------------------------------------------
-    // Super Island native MusicBgView color-optimization hook (zero view replacement!)
+    // Super Island native MusicBgView color-optimization hook
     // -------------------------------------------------------------------------
     private fun hookDynamicIslandColorOpt(loader: ClassLoader) {
         val type = Class.forName(
@@ -525,6 +414,7 @@ internal object SystemUiMediaAmbientLight {
             loader,
         )
         diHolder = resolveField(type, "holder")
+        diDummyHolder = resolveField(type, "dummyHolder")
         diContext = resolveField(type, "context")
         diMediaData = resolveField(type, "mediaData")
         diArtworkDrawable = resolveField(type, "artWorkDrawable")
@@ -586,19 +476,17 @@ internal object SystemUiMediaAmbientLight {
             main.post {
                 val liveBinder = binderRef.get() ?: return@post
                 if (!colorOpt || diRequestSeq[liveBinder] != seq) return@post
-                val holder = diHolder?.get(liveBinder) ?: return@post
-                val bgView = diMediaBgField?.get(holder) ?: return@post
-                runCatching {
-                    musicBgSetGradientColor?.invoke(bgView, color, palette)
-                }.onFailure {
-                    XposedBridge.log("MyHyperOS island color apply failed: $it")
+                for (holderField in arrayOf(diHolder, diDummyHolder)) {
+                    val holder = holderField?.get(liveBinder) ?: continue
+                    val bgView = diMediaBgField?.get(holder) ?: continue
+                    runCatching { musicBgSetGradientColor?.invoke(bgView, color, palette) }
                 }
             }
         }
     }
 
     // -------------------------------------------------------------------------
-    // Notification Center background installation & color extraction
+    // Background installation (exact XiaomiHelper ConstraintSet + Glasmio corner clip)
     // -------------------------------------------------------------------------
     private fun find(owner: Any): Player? = players.firstOrNull { it.owner.get() === owner }
     private fun removeOwner(owner: Any) { find(owner)?.let(::removePlayer) }
@@ -620,7 +508,6 @@ internal object SystemUiMediaAmbientLight {
 
     private fun ensureBackground(player: Player, holder: Any, media: Any?): Boolean {
         players.filter { it.owner.get() == null }.forEach(::removePlayer)
-        // MediaData.isPlaying is boxed java.lang.Boolean in HyperOS 4; MUST use .get(), NOT .getBoolean().
         player.playing = media != null && runCatching { fldIsPlaying?.get(media) }.getOrNull() == true
         if (player.main?.holder?.get() === holder) return true
         runCatching { player.main?.restore() }
@@ -634,6 +521,26 @@ internal object SystemUiMediaAmbientLight {
         }.getOrDefault(false)
     }
 
+    private fun addAmbientLightView(parent: ViewGroup, overlay: ImageView, index: Int) {
+        parent.addView(overlay, index, ViewGroup.LayoutParams(0, 0))
+        if (csLayoutClass?.isInstance(parent) == true && csCtor != null &&
+            csClone != null && csConnect != null && csApplyTo != null
+        ) {
+            val cs = csCtor!!.newInstance()
+            csClone!!.invoke(cs, parent)
+            csConnect!!.invoke(cs, overlay.id, CS_START, CS_PARENT_ID, CS_START)
+            csConnect!!.invoke(cs, overlay.id, CS_END, CS_PARENT_ID, CS_END)
+            csConnect!!.invoke(cs, overlay.id, CS_TOP, CS_PARENT_ID, CS_TOP)
+            csConnect!!.invoke(cs, overlay.id, CS_BOTTOM, CS_PARENT_ID, CS_BOTTOM)
+            csApplyTo!!.invoke(cs, parent)
+        } else {
+            overlay.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+
     private fun installBackground(holder: Any, skipIntro: Boolean): Background? {
         val original = ncMediaBgField?.get(holder) as? View ?: return null
         val parent = original.parent as? ViewGroup ?: return null
@@ -645,71 +552,101 @@ internal object SystemUiMediaAmbientLight {
         }.getOrDefault(0).takeIf { it != 0 && parent.findViewById<View>(it) == null }
             ?: View.generateViewId()
 
-        val clipCache = GlasmioClipCache(original)
-        val canvasClipRect = Rect()
+        val probeOutline = Outline()
+        var cachedW = -1
+        var cachedH = -1
+        var cachedR = -1f
+        var cachedGlasmio = false
+        var cachedPath: Path? = null
+        var clipDirty = true
+
+        fun readTargetRadius(view: View): Float {
+            probeOutline.setEmpty()
+            runCatching { original.outlineProvider?.getOutline(view, probeOutline) }
+            val rawR = probeOutline.radius
+            if (probeOutline.isEmpty || !rawR.isFinite() || rawR <= 0f) return 0f
+            val usePanel = SystemUiGlass.usesPanelRadius(original)
+            val scaled = if (usePanel) SystemUiGlass.scaledCornerRadius(original, rawR) else rawR
+            return SystemUiMaterial.fittedRadius(view.width.toFloat(), view.height.toFloat(), scaled)
+        }
+
         val overlay = object : ImageView(original.context) {
-            private fun syncAmbientVisibility() {
-                val d = drawable as? AmbientLightDrawable ?: return
-                val active = isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
-                if (active) d.invalidateSelf() else d.cancelScheduledFrame()
-            }
             override fun onDraw(canvas: Canvas) {
-                val hasClip = canvas.getClipBounds(canvasClipRect)
-                val effW = if (hasClip && canvasClipRect.right in 1 until width) canvasClipRect.right else width
-                val effH = clipCache.effectiveHeight(this, if (hasClip) canvasClipRect.bottom else height)
-                val d = drawable as? AmbientLightDrawable
-                if (d != null && effW > 0 && effH > 0 && (d.bounds.right != effW || d.bounds.bottom != effH)) {
-                    d.setBounds(0, 0, effW, effH)
-                }
-                val clip = clipCache.path(this, effW.toFloat(), effH.toFloat())
-                if (clip != null) {
-                    val save = canvas.save()
-                    try {
-                        canvas.clipPath(clip)
-                        super.onDraw(canvas)
-                    } finally {
-                        canvas.restoreToCount(save)
+                val config = SystemUiGlass.config
+                if (width > 0 && height > 0 &&
+                    config != null &&
+                    config.enabled &&
+                    config.systemUiShadeContinuousCorners &&
+                    SystemUiGlass.usesPanelRadius(original)
+                ) {
+                    val r = readTargetRadius(this)
+                    if (r > 0f) {
+                        val glasmio = config.systemUiGlasmioCurve
+                        if (clipDirty || cachedPath == null || cachedW != width || cachedH != height ||
+                            cachedR != r || cachedGlasmio != glasmio
+                        ) {
+                            cachedPath = SystemUiGlassCurve.contour(
+                                width.toFloat(),
+                                height.toFloat(),
+                                r,
+                                slider = false,
+                                glasmio = glasmio,
+                            )
+                            cachedW = width
+                            cachedH = height
+                            cachedR = r
+                            cachedGlasmio = glasmio
+                            clipDirty = false
+                        }
+                        val path = cachedPath
+                        if (path != null) {
+                            val save = canvas.save()
+                            try {
+                                canvas.clipPath(path)
+                                super.onDraw(canvas)
+                            } finally {
+                                canvas.restoreToCount(save)
+                            }
+                            return
+                        }
                     }
-                } else {
-                    super.onDraw(canvas)
                 }
+                super.onDraw(canvas)
             }
-            override fun onWindowVisibilityChanged(visibility: Int) {
-                super.onWindowVisibilityChanged(visibility)
-                syncAmbientVisibility()
-            }
+
             override fun onVisibilityChanged(changedView: View, visibility: Int) {
                 super.onVisibilityChanged(changedView, visibility)
-                syncAmbientVisibility()
+                if (visibility == View.VISIBLE && isShown) drawable?.invalidateSelf()
             }
+
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                super.onWindowVisibilityChanged(visibility)
+                if (visibility == View.VISIBLE && isShown) drawable?.invalidateSelf()
+            }
+
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
-                syncAmbientVisibility()
-            }
-            override fun onDetachedFromWindow() {
-                super.onDetachedFromWindow()
-                (drawable as? AmbientLightDrawable)?.cancelScheduledFrame()
+                if (isShown) drawable?.invalidateSelf()
             }
         }.apply {
             id = overlayId
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    val effW = view.width
-                    val effH = clipCache.effectiveHeight(view, view.height)
-                    if (effW <= 0 || effH <= 0) {
-                        outline.setEmpty()
-                        return
+                    original.outlineProvider?.getOutline(view, outline)
+                    val rawR = outline.radius
+                    if (!outline.isEmpty && rawR.isFinite() && rawR > 0f && view.width > 0 && view.height > 0) {
+                        val usePanel = SystemUiGlass.usesPanelRadius(original)
+                        val config = SystemUiGlass.config
+                        val glasmioActive = usePanel && config?.enabled == true && config.systemUiShadeContinuousCorners
+                        val scaled = if (usePanel) SystemUiGlass.scaledCornerRadius(original, rawR) else rawR
+                        val fitted = SystemUiMaterial.fittedRadius(view.width.toFloat(), view.height.toFloat(), scaled)
+                        if (fitted > 0f) {
+                            // Keep hardware RoundRect outline at 0.88x when Glasmio clipPath is active
+                            // so it never clips the 45-degree Glasmio apex; exact RoundRect otherwise.
+                            outline.setRoundRect(0, 0, view.width, view.height, if (glasmioActive) fitted * 0.88f else fitted)
+                        }
                     }
-                    val r = clipCache.radiusFor(view, effW.toFloat(), effH.toFloat())
-                    if (r > 0f) {
-                        // RoundRect (canClip() == true) acts as a hardware backstop that encloses
-                        // Glasmio(r) cleanly while guaranteeing 90-degree corners can never leak.
-                        outline.setRoundRect(0, 0, effW, effH, r * 0.92f)
-                    } else {
-                        original.outlineProvider?.getOutline(view, outline)
-                    }
-                    outline.alpha = 0f
                 }
             }
             setImageDrawable(
@@ -720,64 +657,30 @@ internal object SystemUiMediaAmbientLight {
             )
         }
 
-        // Sync overlay bounds with mediaBg if MiuiMediaNotificationControllerImpl.updateLayout$1()
-        // applies normalLayout/tinyLayout ConstraintSet after attach().
-        val layoutSync = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
-            val w = r - l
-            val h = b - t
-            if (w <= 0 || h <= 0) return@OnLayoutChangeListener
-            if (overlay.width != w || overlay.height != h) {
-                val lp = overlay.layoutParams
-                if (lp != null && (lp.width != w || lp.height != h)) {
-                    lp.width = w
-                    lp.height = h
-                    overlay.layoutParams = lp
-                }
-                overlay.layout(l, t, r, b)
-            }
-            clipCache.invalidate()
-            overlay.invalidate()
-        }
-
-        val bg = Background(holder, original, overlay, layoutSync, clipCache::invalidate)
+        val bg = Background(holder, overlay) { clipDirty = true }
         try {
-            val initW = if (original.width > 0) original.width else ViewGroup.LayoutParams.MATCH_PARENT
-            val initH = if (original.height > 0) original.height else ViewGroup.LayoutParams.MATCH_PARENT
-            parent.addView(overlay, index + 1, ViewGroup.LayoutParams(initW, initH))
-            if (csLayoutClass?.isInstance(parent) == true && csCtor != null &&
-                csClone != null && csConnect != null && csApplyTo != null
-            ) {
-                val anchorId = if (original.id != View.NO_ID) original.id else 0
-                val cs = csCtor!!.newInstance()
-                csClone!!.invoke(cs, parent)
-                for (edge in intArrayOf(3, 4, 6, 7)) { // TOP, BOTTOM, START, END -> original mediaBg (or parent)
-                    csConnect!!.invoke(cs, overlay.id, edge, anchorId, edge)
-                }
-                csApplyTo!!.invoke(cs, parent)
-            }
-            original.addOnLayoutChangeListener(layoutSync)
-            if (original.width > 0 && original.height > 0) {
-                overlay.layout(original.left, original.top, original.right, original.bottom)
-            }
+            addAmbientLightView(parent, overlay, index + 1)
             return bg
-        } catch (error: Throwable) {
+        } catch (failure: Throwable) {
             bg.restore()
-            throw error
+            throw failure
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Color extraction (exact XiaomiHelper MediaControlBgFactory + getMainColorHCT)
+    // -------------------------------------------------------------------------
     private fun updateMedia(
         player: Player,
         context: Context?,
         media: Any,
-        fallbackDrawable: Drawable?,
         artworkUpdated: Boolean,
     ) {
         player.updatePlayback()
         val pkg = fldPackageName?.get(media) as? String ?: return
         val artwork = fldArtwork?.get(media) as? Icon
         if (context != null && (artworkUpdated || player.packageName != pkg || player.artwork !== artwork)) {
-            updateColor(player, context, media, pkg, artwork, fallbackDrawable, force = artworkUpdated)
+            updateColor(player, context, media, pkg, artwork, force = artworkUpdated)
         }
     }
 
@@ -787,161 +690,123 @@ internal object SystemUiMediaAmbientLight {
         media: Any,
         pkg: String,
         artwork: Icon?,
-        fallbackDrawable: Drawable?,
         force: Boolean,
     ) {
         if (!force && player.packageName == pkg && player.artwork === artwork) return
-        val token = player.nextRequest()
-        val useOptimized = colorOpt
+        val request = player.nextRequest()
+        val optimized = colorOpt
         player.packageName = pkg
         player.artwork = artwork
         worker.execute {
             val color = runCatching {
-                if (useOptimized) {
-                    getCachedArtworkAmbientColor(context, artwork)
-                        ?: fallbackDrawable?.let(::extractArtworkAmbientColor)
-                        ?: runCatching {
-                            extractArtworkAmbientColor(context.packageManager.getApplicationIcon(pkg))
-                        }.getOrNull()
-                        ?: Color.TRANSPARENT
+                if (optimized) {
+                    getCachedArtworkAmbientColor(context, artwork) ?: runCatching {
+                        extractArtworkAmbientColor(context.packageManager.getApplicationIcon(pkg))
+                    }.getOrNull() ?: Color.TRANSPARENT
                 } else {
                     val drawable = artwork?.let { runCatching { it.loadDrawable(context) }.getOrNull() }
-                        ?: fallbackDrawable
-                        ?: runCatching { metAcquireAppIcon?.invoke(null, context, media) as? Drawable }.getOrNull()
-                    drawable?.let(::getMainColorHCT)
-                        ?: drawable?.let(::extractArtworkAmbientColor)
-                        ?: Color.TRANSPARENT
+                        ?: runCatching { metAcquireApplicationIcon?.invoke(null, context, media) as? Drawable }.getOrNull()
+                    drawable?.let(::getMainColorHCT) ?: Color.TRANSPARENT
                 }
             }.onFailure {
                 XposedBridge.log("MyHyperOS ambient color extraction failed: $it")
             }.getOrDefault(Color.TRANSPARENT)
 
             main.post {
-                if (!player.accepts(token) || player !in players) return@post
-                player.main?.let { bg ->
-                    bg.drawable?.setGradientColor(color, bg.overlay.get()?.isShown != true)
+                if (!player.accepts(request) || player !in players) return@post
+                player.main?.let {
+                    it.drawable?.setGradientColor(color, it.overlay.get()?.isShown != true)
                 }
                 player.updatePlayback()
             }
         }
     }
 
+    /** Exact XiaomiHelper getMainColorHCT (64x64) with Android 15/16 HARDWARE bitmap safety. */
     private fun getMainColorHCT(drawable: Drawable): Int? = runCatching {
-        if (drawable is BitmapDrawable) {
-            val bmp = drawable.bitmap
-            if (bmp != null && !bmp.isRecycled) {
-                val sw = if (bmp.config == Bitmap.Config.HARDWARE) {
-                    bmp.copy(Bitmap.Config.ARGB_8888, false)
-                } else {
-                    bmp
-                }
-                if (sw != null) {
-                    return@runCatching try {
-                        metGetMainColorHCT?.invoke(null, sw) as? Int
-                    } finally {
-                        if (sw !== bmp) sw.recycle()
-                    }
-                }
+        val safeDrawable = toSoftwareDrawable(drawable)
+        val bmp = metDrawable2Bitmap?.invoke(null, safeDrawable, 64, 64) as? Bitmap ?: return@runCatching null
+        try {
+            metGetMainColorHCT?.invoke(null, bmp) as? Int
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+            if (safeDrawable !== drawable && safeDrawable is BitmapDrawable) {
+                safeDrawable.bitmap?.takeIf { !it.isRecycled }?.recycle()
             }
         }
-        val bmp = metDrawable2Bitmap?.invoke(null, drawable, 64, 64) as? Bitmap ?: return@runCatching null
-        metGetMainColorHCT?.invoke(null, bmp) as? Int
     }.getOrNull()
 
     private fun getCachedArtworkAmbientColor(context: Context, icon: Icon?): Int? {
         icon ?: return null
-        synchronized(artworkColorCache) {
-            artworkColorCache[icon]?.let { return it }
+        synchronized(artworkAmbientColorMap) {
+            artworkAmbientColorMap[icon]?.let { return it }
         }
         val drawable = runCatching { icon.loadDrawable(context) }.getOrNull() ?: return null
         val color = runCatching { extractArtworkAmbientColor(drawable) }.getOrNull() ?: return null
-        synchronized(artworkColorCache) {
-            artworkColorCache[icon] = color
+        synchronized(artworkAmbientColorMap) {
+            artworkAmbientColorMap[icon] = color
         }
         return color
     }
 
-    private fun drawDrawableToSampleBitmap(drawable: Drawable): Boolean {
+    private fun toSoftwareDrawable(drawable: Drawable): Drawable {
         if (drawable is BitmapDrawable) {
-            val src = drawable.bitmap
-            if (src != null && !src.isRecycled) {
-                // Critical on Android 15/16: Icon.loadDrawable() often returns a HARDWARE bitmap
-                // which throws IllegalStateException if drawn directly onto a software Canvas.
-                val sw = if (src.config == Bitmap.Config.HARDWARE) {
-                    src.copy(Bitmap.Config.ARGB_8888, false)
-                } else {
-                    src
-                }
-                if (sw != null) {
-                    return try {
-                        sampleCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                        sampleCanvas.drawBitmap(sw, null, sampleBounds, samplePaint)
-                        true
-                    } finally {
-                        if (sw !== src) sw.recycle()
-                    }
-                }
+            val bmp = drawable.bitmap
+            if (bmp != null && !bmp.isRecycled && bmp.config == Bitmap.Config.HARDWARE) {
+                val sw = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                if (sw != null) return BitmapDrawable(null, sw)
             }
         }
-        savedBounds.set(drawable.bounds)
-        return try {
-            drawable.bounds = sampleBounds
-            sampleCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            drawable.draw(sampleCanvas)
-            true
-        } finally {
-            drawable.bounds = savedBounds
-        }
+        return drawable
     }
 
-    /** Zero-alloc, hardware-bitmap-safe 48x48 HSV 12-hue-bucket dominant color extraction. */
-    private fun extractArtworkAmbientColor(drawable: Drawable): Int? = synchronized(extractLock) {
-        if (!drawDrawableToSampleBitmap(drawable)) return null
-        val pixels = samplePixels
-        sampleBitmap.getPixels(pixels, 0, AMBIENT_SAMPLE_SIZE, 0, 0, AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE)
+    /** Exact XiaomiHelper MediaControlBgFactory.extractArtworkAmbientColor (48x48, 12 hue buckets). */
+    private fun extractArtworkAmbientColor(drawable: Drawable): Int? {
+        val safeDrawable = toSoftwareDrawable(drawable)
+        val bitmap = Bitmap.createBitmap(AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
+        val previousBounds = Rect(safeDrawable.bounds)
+        return try {
+            safeDrawable.bounds = Rect(0, 0, AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.TRANSPARENT)
+            safeDrawable.draw(canvas)
 
-        val weights = bucketWeights
-        val red = bucketRed
-        val green = bucketGreen
-        val blue = bucketBlue
-        val hsv = sampleHsv
-        weights.fill(0f)
-        red.fill(0f)
-        green.fill(0f)
-        blue.fill(0f)
-
-        for (pixel in pixels) {
-            val alpha = (pixel ushr 24) and 0xff
-            if (alpha < MIN_AMBIENT_ALPHA) continue
-            val r = (pixel ushr 16) and 0xff
-            val g = (pixel ushr 8) and 0xff
-            val b = pixel and 0xff
-            Color.RGBToHSV(r, g, b, hsv)
-            if (hsv[1] < MIN_AMBIENT_SATURATION) continue
-            val bucket = (hsv[0] / 360f * AMBIENT_HUE_BUCKETS)
-                .toInt()
-                .coerceIn(0, AMBIENT_HUE_BUCKETS - 1)
-            val weight = (alpha / 255f) * (0.45f + 0.55f * hsv[1])
-            weights[bucket] += weight
-            red[bucket] += r * weight
-            green[bucket] += g * weight
-            blue[bucket] += b * weight
-        }
-
-        var dominant = -1
-        var maxWeight = 0f
-        for (i in 0 until AMBIENT_HUE_BUCKETS) {
-            val w = weights[i]
-            if (w > maxWeight) {
-                maxWeight = w
-                dominant = i
+            val weights = FloatArray(AMBIENT_HUE_BUCKETS)
+            val red = FloatArray(AMBIENT_HUE_BUCKETS)
+            val green = FloatArray(AMBIENT_HUE_BUCKETS)
+            val blue = FloatArray(AMBIENT_HUE_BUCKETS)
+            val hsv = FloatArray(3)
+            for (y in 0 until AMBIENT_SAMPLE_SIZE) {
+                for (x in 0 until AMBIENT_SAMPLE_SIZE) {
+                    val pixel = bitmap.getPixel(x, y)
+                    val alpha = Color.alpha(pixel)
+                    if (alpha < MIN_AMBIENT_ALPHA) continue
+                    Color.RGBToHSV(Color.red(pixel), Color.green(pixel), Color.blue(pixel), hsv)
+                    if (hsv[1] < MIN_AMBIENT_SATURATION) continue
+                    val bucket = (hsv[0] / 360f * AMBIENT_HUE_BUCKETS)
+                        .toInt()
+                        .coerceIn(0, AMBIENT_HUE_BUCKETS - 1)
+                    val weight = alpha / 255f * (0.45f + 0.55f * hsv[1])
+                    weights[bucket] += weight
+                    red[bucket] += Color.red(pixel) * weight
+                    green[bucket] += Color.green(pixel) * weight
+                    blue[bucket] += Color.blue(pixel) * weight
+                }
+            }
+            val dominantBucket = weights.indices.maxByOrNull(weights::get) ?: return null
+            val totalWeight = weights[dominantBucket]
+            if (totalWeight <= 0f) return null
+            Color.rgb(
+                (red[dominantBucket] / totalWeight).toInt().coerceIn(0, 255),
+                (green[dominantBucket] / totalWeight).toInt().coerceIn(0, 255),
+                (blue[dominantBucket] / totalWeight).toInt().coerceIn(0, 255),
+            )
+        } finally {
+            safeDrawable.bounds = previousBounds
+            bitmap.recycle()
+            if (safeDrawable !== drawable && safeDrawable is BitmapDrawable) {
+                safeDrawable.bitmap?.takeIf { !it.isRecycled }?.recycle()
             }
         }
-        if (dominant < 0 || maxWeight <= 0f) return null
-        Color.rgb(
-            (red[dominant] / maxWeight).toInt().coerceIn(0, 255),
-            (green[dominant] / maxWeight).toInt().coerceIn(0, 255),
-            (blue[dominant] / maxWeight).toInt().coerceIn(0, 255),
-        )
     }
 }

@@ -60,6 +60,8 @@ internal object SidebarGlass {
     private var observer: ContentObserver? = null
     private var refreshSettings: (() -> Unit)? = null
     private var boundLoader: ClassLoader? = null
+    private var shadowHookInstalled = false
+    private var replayingShadow = false
 
     fun installAtAttach() {
         // MyHyperOS perf: lazy-install RenderNode/View hooks only when a TurboLayout sidebar
@@ -110,8 +112,66 @@ internal object SidebarGlass {
                 })
             }
         })
+        installMiShadowGuard(panel)
         boundLoader = loader
         Log.i(TAG, "Sidebar native path-glass Glasmio corner hook bound")
+    }
+
+    /**
+     * MIUI's 5-arg View.setMiShadow (and 6-arg with isClip=true) punches a shadow cutout using the
+     * host RenderNode's Outline. When SidebarNativePathGlass publishes a Glasmio MODE_PATH outline
+     * (outline.radius == 0), that cutout degrades to a 90-degree white rectangle around the corners.
+     * Redirecting to the 6-arg setMiShadow(..., isClip = false) on HyperOS 4 (API 35+) keeps the
+     * native soft shadow smoothly behind the Glasmio pill with zero rectangular cutout.
+     */
+    private fun installMiShadowGuard(panelClass: Class<*>) {
+        if (shadowHookInstalled || Build.VERSION.SDK_INT < 35) return
+        val f = Float::class.javaPrimitiveType!!
+        val i = Int::class.javaPrimitiveType!!
+        val b = Boolean::class.javaPrimitiveType!!
+        val set5 = runCatching {
+            View::class.java.getDeclaredMethod("setMiShadow", i, f, f, f, f).apply { isAccessible = true }
+        }.getOrNull()
+        val set6 = runCatching {
+            View::class.java.getDeclaredMethod("setMiShadow", i, f, f, f, f, b).apply { isAccessible = true }
+        }.getOrNull() ?: return
+
+        fun isSidebarView(v: View): Boolean {
+            if (observers.containsKey(v) || panelClass.isInstance(v)) return true
+            var p = v.parent
+            var depth = 0
+            while (p != null && depth < 6) {
+                if (panelClass.isInstance(p)) return true
+                p = p.parent
+                depth++
+            }
+            return false
+        }
+
+        shadowHookInstalled = true
+        XposedBridge.hookMethod(set6, object : XC_MethodHook() {
+            override fun beforeHookedMethod(p: MethodHookParam) {
+                if (replayingShadow || !enabled || p.args[5] != true) return
+                val v = p.thisObject as? View ?: return
+                if (isSidebarView(v)) p.args[5] = false
+            }
+        })
+        if (set5 != null) {
+            XposedBridge.hookMethod(set5, object : XC_MethodHook() {
+                override fun beforeHookedMethod(p: MethodHookParam) {
+                    if (replayingShadow || !enabled) return
+                    val v = p.thisObject as? View ?: return
+                    if (!isSidebarView(v)) return
+                    replayingShadow = true
+                    try {
+                        set6.invoke(v, p.args[0], p.args[1], p.args[2], p.args[3], p.args[4], false)
+                        p.result = null
+                    } finally {
+                        replayingShadow = false
+                    }
+                }
+            })
+        }
     }
 
     private fun named(view: View, name: String): Boolean = view.id != View.NO_ID &&

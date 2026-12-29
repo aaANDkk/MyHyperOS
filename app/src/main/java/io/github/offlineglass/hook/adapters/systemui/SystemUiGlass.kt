@@ -264,11 +264,16 @@ internal object SystemUiGlass {
         }
     }
     fun secondaryPanelRadiusChanged(view: View, radius: Float) {
-        val plate = plates[view]?.takeIf { it.secondaryOwnsOutline } ?: return
+        val plate = plates[view] ?: return
         if (plate.lastSecondaryRadius == radius) return
         plate.lastSecondaryRadius = radius
+        SystemUiNativePathGlass.markDirty(view)
         view.invalidateOutline()
         view.invalidate()
+    }
+    fun syncMediaCardSurface(view: View) {
+        val plate = plates[view] ?: return
+        if (view.width > 0 && view.height > 0) plate.syncNativeCurveNow(view)
     }
     fun owns(view: View) = plates[view]?.owned == true
     fun highlight(view: View, active: Boolean) {

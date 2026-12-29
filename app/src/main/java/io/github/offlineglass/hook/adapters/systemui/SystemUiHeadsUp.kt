@@ -3,6 +3,7 @@ package io.github.offlineglass.hook.adapters.systemui
 import android.graphics.Point
 import android.graphics.Outline
 import android.graphics.Rect
+import android.os.Build
 import android.os.Looper
 import android.view.View
 import io.github.offlineglass.hook.compat.XC_MethodHook
@@ -46,10 +47,57 @@ internal object SystemUiHeadsUp {
         val state = SystemUiMemberContract.unique(row, "isHeadsUpState", Boolean::class.javaPrimitiveType)
         owner = normal
         isHeadsUp = state
-        // MyHyperOS perf: skip SystemUiHeadsUpShadow & installPalette (both are liquid-glass-only;
-        // skipping installPalette avoids hooking View.clearMiBackgroundBlendColor globally).
+        runCatching { installShadowClipGuard(row) }
+            .onFailure { SystemUiGlass.diagnostic("heads-up shadow clip guard: ${it.message}") }
         runCatching { installMiniWindow(row, normal) }
             .onFailure { SystemUiGlass.diagnostic("heads-up mini window contract: ${it.message}") }
+    }
+
+    /**
+     * MIUI's 5-arg View.setMiShadow enables an interior cutout that falls back to a 90-degree
+     * square hole whenever SystemUiShadeOutline publishes a Glasmio MODE_PATH outline onto the row.
+     * Redirecting to 6-arg setMiShadow(..., isClip = false) on HyperOS 4 (API 35+) removes the
+     * square cutout cleanly with zero extra RenderNodes or per-frame listeners.
+     */
+    private var replayingRowShadow = false
+
+    private fun installShadowClipGuard(row: Class<*>) {
+        if (Build.VERSION.SDK_INT < 35) return
+        val f = Float::class.javaPrimitiveType!!
+        val i = Int::class.javaPrimitiveType!!
+        val b = Boolean::class.javaPrimitiveType!!
+        val set5 = runCatching {
+            View::class.java.getDeclaredMethod("setMiShadow", i, f, f, f, f).apply { isAccessible = true }
+        }.getOrNull()
+        val set6 = runCatching {
+            View::class.java.getDeclaredMethod("setMiShadow", i, f, f, f, f, b).apply { isAccessible = true }
+        }.getOrNull() ?: return
+
+        XposedBridge.hookMethod(set6, object : XC_MethodHook() {
+            override fun beforeHookedMethod(p: MethodHookParam) {
+                if (replayingRowShadow || p.args[5] != true || !row.isInstance(p.thisObject)) return
+                val cfg = SystemUiGlass.config ?: return
+                if (cfg.enabled && cfg.systemUiShadeContinuousCorners) {
+                    p.args[5] = false
+                }
+            }
+        })
+        if (set5 != null) {
+            XposedBridge.hookMethod(set5, object : XC_MethodHook() {
+                override fun beforeHookedMethod(p: MethodHookParam) {
+                    if (replayingRowShadow || !row.isInstance(p.thisObject)) return
+                    val cfg = SystemUiGlass.config ?: return
+                    if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return
+                    replayingRowShadow = true
+                    try {
+                        set6.invoke(p.thisObject, p.args[0], p.args[1], p.args[2], p.args[3], p.args[4], false)
+                        p.result = null
+                    } finally {
+                        replayingRowShadow = false
+                    }
+                }
+            })
+        }
     }
 
     private fun installMiniWindow(row: Class<*>, normal: Field) {

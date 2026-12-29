@@ -14,6 +14,7 @@ import android.graphics.RenderNode
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
@@ -240,6 +241,7 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
     fun install() {
         SystemUiNativePathGlass.install()
         installOutlineHook()
+        installMiShadowGuard()
 
         val connect = object : XC_MethodHook() {
             override fun beforeHookedMethod(p: MethodHookParam) {
@@ -362,6 +364,50 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                 }
             })
         }.onFailure { SystemUiGlass.diagnostic("fusion outline hook: ${it.message}") }
+    }
+
+    private var replayingShadow = false
+
+    private fun installMiShadowGuard() {
+        if (Build.VERSION.SDK_INT < 35) return
+        val f = Float::class.javaPrimitiveType!!
+        val b = Boolean::class.javaPrimitiveType!!
+        val set5 = runCatching {
+            View::class.java.getDeclaredMethod("setMiShadow", int, f, f, f, f).apply { isAccessible = true }
+        }.getOrNull()
+        val set6 = runCatching {
+            View::class.java.getDeclaredMethod("setMiShadow", int, f, f, f, f, b).apply { isAccessible = true }
+        }.getOrNull() ?: return
+
+        fun isTracked(v: View): Boolean = bindings.containsKey(v) || hostedWindows.containsKey(v)
+
+        XposedBridge.hookMethod(set6, object : XC_MethodHook() {
+            override fun beforeHookedMethod(p: MethodHookParam) {
+                if (replayingShadow || p.args[5] != true) return
+                val cfg = config ?: return
+                if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return
+                val v = p.thisObject as? View ?: return
+                if (isTracked(v)) p.args[5] = false
+            }
+        })
+        if (set5 != null) {
+            XposedBridge.hookMethod(set5, object : XC_MethodHook() {
+                override fun beforeHookedMethod(p: MethodHookParam) {
+                    if (replayingShadow) return
+                    val cfg = config ?: return
+                    if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return
+                    val v = p.thisObject as? View ?: return
+                    if (!isTracked(v)) return
+                    replayingShadow = true
+                    try {
+                        set6.invoke(v, p.args[0], p.args[1], p.args[2], p.args[3], p.args[4], false)
+                        p.result = null
+                    } finally {
+                        replayingShadow = false
+                    }
+                }
+            })
+        }
     }
 
     private fun bindOutlineNode(view: View, binding: Binding) {
