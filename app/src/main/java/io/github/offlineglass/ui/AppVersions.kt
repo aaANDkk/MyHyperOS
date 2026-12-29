@@ -9,7 +9,6 @@ private val supportedVersions = mapOf(
     "com.autonavi.minimap" to "17.06.0.2020", // 高德地图
     "tv.danmaku.bili" to "9.24.0", // 哔哩哔哩
     "com.android.systemui" to "17.03.260226.r", // 系统界面
-    "com.miui.home" to "RELEASE-8.01.03.343-261102-12071722-R", // 小米桌面
     "com.miui.personalassistant" to "25.41.91.00-11202016", // 智能助理
     "com.miui.securitycenter" to "13.8.6-261127.0.1", // 手机管家
     "com.bilibili.app.in" to "6.10.0", // 哔哩哔哩国际版

@@ -85,55 +85,17 @@ internal class SystemUiSampling {
         }
 
         fun install(loader: ClassLoader, handles: MutableList<XC_MethodHook.Unhook>) = runCatching {
+            // MyHyperOS perf: skip SpringRecyclerView.draw per-frame reflection hook completely
+            // because liquid-glass movingPanels RenderNode transfer is disabled in native-material mode.
+            // Resolve only MainPanelRecyclerView for O(1) isMainPanel(view) ownership checks.
             val owner = Class.forName(OWNER, false, loader)
             require(View::class.java.isAssignableFrom(owner))
-            val binding = requireNotNull(contract(owner))
-            val draw = SystemUiMemberContract.unique(owner, "draw", Void.TYPE, Canvas::class.java)
-            val distances = WeakHashMap<View, Long>()
-            val hook = XposedBridge.framework().hook(draw)
-                .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH).intercept { chain ->
-                val view = chain.thisObject as View
-                val helper = binding.helper.get(view) ?: return@intercept chain.proceed()
-                val x = binding.horizontal.invoke(helper) as Int
-                val y = binding.vertical.invoke(helper) as Int
-                val value = (x.toLong() shl 32) xor (y.toLong() and 0xffffffffL)
-                if (distances.put(view, value) != value) SystemUiGlass.nativeSamplingFrame(view)
-                val canvas = chain.args[0] as Canvas
-                if ((x == 0 && y == 0) || !isMainPanel(view) || !canvas.isHardwareAccelerated ||
-                    view.width <= 0 || view.height <= 0 || !SystemUiGlass.enabled(SystemUiScope.Mode.SHADE)) {
-                    movingPanels[view]?.let {
-                        it.translationX = 0f
-                        it.translationY = 0f
-                        if (it.hasDisplayList()) it.discardDisplayList()
-                    }
-                    return@intercept chain.proceed()
-                }
-
-                // SpringRecyclerView.draw translates Canvas by (-x,-y). Transfer
-                // that one displacement to a RenderNode property so the material
-                // and its contents travel through the same HWUI transform. This
-                // node contains drawing commands only, with no texture or layer.
-                val node = movingPanels.getOrPut(view) {
-                    RenderNode("LiquidTab moving control center").apply { setClipToBounds(false) }
-                }
-                node.setPosition(0, 0, view.width, view.height)
-                node.translationX = -x.toFloat()
-                node.translationY = -y.toFloat()
-                val content = node.beginRecording(view.width, view.height)
-                val result = try {
-                    content.translate(x.toFloat(), y.toFloat())
-                    chain.proceed(arrayOf<Any>(content))
-                } finally { node.endRecording() }
-                canvas.drawRenderNode(node)
-                result
-            }
-            handles.add(XC_MethodHook.Unhook(hook::unhook))
             mainPanel = WeakReference(runCatching {
                 Class.forName("miui.systemui.controlcenter.widget.MainPanelRecyclerView", false, loader)
                     .also { require(owner.isAssignableFrom(it)) }
             }.onFailure { SystemUiGlass.diagnostic("control center spring owner: ${it.message}") }.getOrNull())
             SystemUiScope.invalidateOwnership()
-            SystemUiGlass.diagnostic("native spring draw/coordinate contract installed")
+            SystemUiGlass.diagnostic("native spring ownership resolved (zero per-frame draw hook)")
         }.onFailure { SystemUiGlass.diagnostic("native spring sampling contract: ${it.javaClass.simpleName}") }
 
         fun forget(loader: ClassLoader) {

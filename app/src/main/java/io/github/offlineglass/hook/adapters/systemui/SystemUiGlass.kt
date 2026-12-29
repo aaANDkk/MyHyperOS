@@ -60,8 +60,7 @@ internal object SystemUiGlass {
         if (button == SmallGlassButton.EDIT || button == SmallGlassButton.COMPLETE_EDIT) return SystemUiScope.Mode.SHADE
         val mode = SystemUiScope.mode(view)
         if (mode == SystemUiScope.Mode.KEYGUARD &&
-            (notificationRow || notificationMedia.containsKey(view) || isGroupCollapseButton(view) ||
-                SystemUiLockscreen.isShortcut(view)))
+            (notificationRow || notificationMedia.containsKey(view) || isGroupCollapseButton(view)))
             return SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION
         if (notificationRow && mode == SystemUiScope.Mode.SHADE && SystemUiHeadsUp.ownsBackground(view))
             return SystemUiScope.Mode.OVERLAY
@@ -87,7 +86,7 @@ internal object SystemUiGlass {
 
     fun usesSliderCurve(view: View) = isSlider(view) ||
         preservesNativeRadius(view) ||
-        (SystemUiControlGeometry.usesSliderCurve(view) && !SystemUiFusionLayout.isExpanded(view))
+        SystemUiControlGeometry.usesSliderCurve(view)
 
     fun slider(view: View, radius: (() -> Float)? = null, nativeDecoration: Boolean = false,
         secondary: Boolean? = null, controlColors: SystemUiPanelPalette.Colors? = null) {
@@ -111,11 +110,7 @@ internal object SystemUiGlass {
         if (plate?.nativeRadiusOnly == true) {
             return plate.radiusReader?.invoke()?.takeIf { it.isFinite() && it >= 0f } ?: nativeRadius
         }
-        if (isNativeSdfMorph(view)) {
-            SystemUiSecondaryRadius.corrected(view, nativeRadius, radiusScale(view))?.let { return it }
-        }
-        val expanded = SystemUiFusionLayout.expandedMetrics(view) ?:
-            SystemUiMediaCardCorners.expandedMetrics(view)?.takeIf { SystemUiScope.mainPanel(view) != null }
+        val expanded = SystemUiMediaCardCorners.expandedMetrics(view)?.takeIf { SystemUiScope.mainPanel(view) != null }
         if (expanded != null && config?.enabled == true)
             return (expanded.nativeRadius * radiusScale(view))
             .coerceAtMost(expanded.maxRadius(view.width.toFloat(), view.height.toFloat()))
@@ -269,9 +264,10 @@ internal object SystemUiGlass {
         }
     }
     fun secondaryPanelRadiusChanged(view: View, radius: Float) {
-        val plate = plates[view]?.takeIf { it.secondaryOwnsOutline } ?: return
+        val plate = plates[view] ?: return
         if (plate.lastSecondaryRadius == radius) return
         plate.lastSecondaryRadius = radius
+        SystemUiNativePathGlass.markDirty(view)
         view.invalidateOutline()
         view.invalidate()
     }
@@ -287,6 +283,8 @@ internal object SystemUiGlass {
             view.invalidate()
         }
     }
+    fun sliderContainer(view: View): View? = sliderCornerContainers[view]?.get()
+
     fun bindSliderContainer(track: View, container: ViewGroup) {
         if (track.parent !== container) return
         val previous = sliderCornerContainers[track]?.get()
@@ -317,8 +315,6 @@ internal object SystemUiGlass {
 
     fun fill(view: View, backdrop: View, indicatorColor: String? = null) {
         require(view !== backdrop && view.parent != null)
-        SystemUiControlBlend.preserveIndicator(view)
-        if (indicatorColor != null) SystemUiSliderColor.bind(view, indicatorColor)
         if (isSlider(backdrop)) {
             if (sliderFills[view]?.get() !== backdrop) sliderFills[view] = WeakReference(backdrop)
             plates.remove(view)?.let { plate ->
@@ -370,6 +366,14 @@ internal object SystemUiGlass {
     private var installed = false
     @Volatile var config: GlassConfig? = null
         private set
+    @Volatile private var configGeneration = 0
+    val currentConfigGeneration: Int get() = configGeneration
+
+    /** Syncs SystemUI config inside external Fusion processes (`com.milink.service:ui`, `com.xiaomi.smarthome`). */
+    fun syncExternalConfig(value: GlassConfig?) {
+        config = value
+        configGeneration++
+    }
     fun diagnostic(message: String) { if (diagnostics.size < 64 && diagnostics.add(message)) android.util.Log.i("LiquidTab-SystemUI", message) }
     fun renderFailed(view: View, error: Throwable) {
         diagnostic("render failure: ${error.javaClass.simpleName}: ${error.message}")
@@ -379,11 +383,10 @@ internal object SystemUiGlass {
     fun wakeChanged(ready: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { wakeChanged(ready) }; return }
         eachScene { it.wakeChanged(ready) }
-        SystemUiLockscreen.refresh()
         if (!ready) plates.values.forEach { it.material.stopMotion() }
     }
     fun nativeSamplingFrame(ancestor: View) {
-        if (!enabled() || !SystemUiWake.ready || config?.solidBarEnabled == true) return
+        if (!enabled() || config?.solidBarEnabled == true) return
         scenes[ancestor.rootView]?.values?.forEach { scene ->
             scene.forEachVisibleClient { view ->
                 val plate = plates[view] ?: return@forEachVisibleClient
@@ -403,7 +406,7 @@ internal object SystemUiGlass {
             }
             return
         }
-        if (!enabled() || !SystemUiWake.ready || config?.solidBarEnabled == true) return
+        if (!enabled() || config?.solidBarEnabled == true) return
         runCatching {
             eachScene { scene ->
                 scene.refreshNativeInputs { view ->
@@ -490,17 +493,14 @@ internal object SystemUiGlass {
         installed = true
         SystemUiScope.install(loader)
         SystemUiShadeHeader.install(loader)
+        SystemUiMediaCoverCorners.install(loader)
         // Archived media-card layout experiment. Enable only for explicitly requested debugging.
         // SystemUiMediaLayout.install(loader)
         SystemUiBlur.install(loader)
-        SystemUiShadeBlend.install(loader)
-        SystemUiControlBlend.install(loader)
         runCatching { SystemUiWindowBlur.installRadii() }.onFailure { diagnostic("window blur radii: ${it.message}") }
-        if (!SystemUiMaterial.livePopup) {
-            SystemUiWindowBlur.install()
-            SystemUiRtSampling.install()
-        }
-        SystemUiMotion.installHost(loader)
+        // MyHyperOS perf: skipped SystemUiWindowBlur.install() (3 global View blur hooks only
+        // driving disabled nativeAnimationFrame), SystemUiControlBlend (5 global View hooks),
+        // SystemUiShadeBlend, SystemUiRtSampling (20 synchronized property hooks), and SystemUiMotion.
         runCatching {
             val owner = Class.forName("com.android.systemui.shade.NotificationDismissViewController", false, loader)
             val button = owner.getDeclaredField("dismissView").apply {
@@ -530,6 +530,8 @@ internal object SystemUiGlass {
             .onFailure { diagnostic("heads-up background contract: ${it.message}") }
         runCatching { SystemUiNotificationModal.install(loader, row, normal) }
             .onFailure { diagnostic("notification modal contract: ${it.message}") }
+        runCatching { SystemUiFocusNotificationCorners.installHost(loader, row) }
+            .onFailure { diagnostic("focus notification host contract: ${it.message}") }
         // These two getters supply both the row background and the starting state
         // of a notification-to-app transition. The destination keeps its own radius.
         runCatching {
@@ -638,6 +640,7 @@ internal object SystemUiGlass {
 
         XposedBridge.hookMethod(draw, object : XC_MethodHook() {
             private val nativeClips = java.util.IdentityHashMap<MethodHookParam, Int>()
+            private val pureCornerClips = java.util.IdentityHashMap<MethodHookParam, Int>()
 
             override fun beforeHookedMethod(p: MethodHookParam) {
                 val view = p.thisObject as? View ?: return
@@ -650,6 +653,23 @@ internal object SystemUiGlass {
                 val headsUp = modeFor(view, plate) == SystemUiScope.Mode.OVERLAY && SystemUiHeadsUp.ownsBackground(view)
                 if (!plate.ready() && !plate.secondaryReplaced) {
                     if (!plate.nativeBase) plate.restore()
+                    val settings = config
+                    if (settings != null && settings.systemUiGlasmioCurve && usesPanelRadius(view)) {
+                        val bounds = geometry.read(view)
+                        val launch = geometry.launchRadii(view)
+                        val outline = plate.notificationOutline
+                        val height = SystemUiGeometry.materialHeight(bounds.height, outline?.height ?: -1, launch != null)
+                        val top = launch?.get(0) ?: notificationTopRadius(view, outline)
+                        val bottom = launch?.get(4) ?: top
+                        if (bounds.width > 0 && height > 0 && (top > 0f || bottom > 0f)) {
+                            val save = canvas.save()
+                            canvas.translate(bounds.left.toFloat(), 0f)
+                            canvas.clipPath(plate.material.outline(bounds.width.toFloat(), height.toFloat(), top,
+                                GLASMIO_CURVE, bottom))
+                            canvas.translate(-bounds.left.toFloat(), 0f)
+                            pureCornerClips[p] = save
+                        }
+                    }
                     return
                 }
                 try {
@@ -661,6 +681,10 @@ internal object SystemUiGlass {
 
             override fun afterHookedMethod(p: MethodHookParam) {
                 val view = p.thisObject as View
+                pureCornerClips.remove(p)?.let { save ->
+                    (p.args[0] as Canvas).restoreToCount(save)
+                    return
+                }
                 nativeClips.remove(p)?.let { save ->
                     val canvas = p.args[0] as Canvas
                     try {
@@ -683,26 +707,19 @@ internal object SystemUiGlass {
         val loaded = controller.declaredMethods.single { it.name == "onPluginLoaded" && it.parameterCount == 3 &&
             it.parameterTypes[1] == Context::class.java }
         XposedBridge.hookMethod(loaded, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                // setPlugin reads the current theme synchronously before subscribing.
-                p.args[0]?.javaClass?.classLoader?.let(SystemUiThemeMaterial::install)
-            }
             override fun afterHookedMethod(p: MethodHookParam) {
                 val loader = p.args[0]?.javaClass?.classLoader ?: return
-                if (p.hasThrowable()) SystemUiThemeMaterial.forget(loader) else installPlugin(loader)
+                if (!p.hasThrowable()) installPlugin(loader)
             }
         })
         XposedBridge.hookAllMethods(controller, "onPluginUnloaded", object : XC_MethodHook() {
             override fun beforeHookedMethod(p: MethodHookParam) {
                 val old = p.args[0]?.javaClass?.classLoader ?: return
-                SystemUiThemeMaterial.forget(old)
                 SystemUiMediaPanelWarmup.forget(old)
                 SystemUiMediaCardArtwork.forget(old)
-                // SystemUiFusionNavigation.forget(old)
                 pluginHooks.remove(old)?.forEach { it.unhook() }
                 SystemUiSampling.forget(old)
                 SystemUiPanels.forget(old)
-                SystemUiRtSampling.forget(old)
                 loaders.remove(old)
                 plates.entries.toList().filter { entry ->
                     var v: View? = entry.key
@@ -736,127 +753,9 @@ internal object SystemUiGlass {
         diagnostic("host contracts installed")
     }
 
-    private var probeConnected = false
-    private var notificationDraws = 0L
-    private var controlDraws = 0L
-    private var volumeMorphPanelDraws = 0L
-    private var volumeMorphSliderDraws = 0L
-    fun noteLensDraw(view: View) {
-        if (io.github.offlineglass.BuildConfig.DEBUG) {
-            if (sdfMorphs[view] == true) {
-                if (isSlider(view)) volumeMorphSliderDraws++ else volumeMorphPanelDraws++
-            }
-            if (plates[view]?.notification == true) notificationDraws++ else controlDraws++
-        }
-    }
+    fun noteLensDraw(view: View) = Unit
 
-    private fun panelDragStatus(): String {
-        val panels = mutableMapOf<View, Int>()
-        val targets = mutableSetOf<String>()
-        val tileCrops = mutableListOf<Int>()
-        val volume = mutableListOf<String>()
-        val inputOwners = mutableSetOf<String>()
-        val controlCrops = mutableSetOf<String>()
-        val backdropRotations = mutableSetOf<String>()
-        val modal = mutableListOf<String>()
-        var mediaPanel = ""
-        plates.forEach { (view, plate) ->
-            if (plate.material.modalSource != null && view is ViewGroup && view.id == View.NO_ID && view.isShown)
-                modal.add("dialog/replaced=${plate.secondaryReplaced}/${plate.material.shadeLensState()}")
-            if (view.isShown && view.alpha > 0f && view.id != View.NO_ID) {
-                val id = resource(view)
-                if (plate.material.modalSource != null)
-                    modal.add("$id/replaced=${plate.secondaryReplaced}/${plate.material.shadeLensState()}")
-                if (id == "volume_column_slider" || id == "blur_frame") {
-                    volume.add("$id/${modeFor(view)}/${plate.nativeBase}/${plate.owned}")
-                }
-                if (id == "media_panel_bg" && plate.nativeRadiusOnly) {
-                    val native = view.resources.getIdentifier("detail_panel_background_corner_radius", "dimen", "miui.systemui.plugin")
-                    val expected = if (native == 0) 0 else view.resources.getDimensionPixelSize(native)
-                    mediaPanel = "${radius(view)}/$expected/${config?.systemUiShadeContinuousCorners}/${SystemUiNativePathGlass.debugInput(view)}" +
-                        "/module=${plate.secondaryReplaced}"
-                }
-            }
-            if (cardRoots.containsKey(view) && view.isShown && !plate.material.hasVisibleShadeLens()) {
-                targets.add("${cardRoots[view]}(base=${plate.nativeBase},alpha=${view.alpha},lens=${plate.material.shadeLensState()})")
-            }
-            if (plate.nativeBase && view.isShown && plate.material.hasVisibleShadeLens()) {
-                val mode = if (plate.notification) "row" else cardRoots[view] ?: resource(view) ?: view.javaClass.simpleName
-                backdropRotations += "$mode:${plate.material.backdropRotationState() * 90}"
-                cardRoots[view]?.let(targets::add)
-                if (mirrorTracks.containsKey(view)) targets.add("brightnessMirror")
-                SystemUiScope.mainPanel(view)?.let {
-                    panels[it] = (panels[it] ?: 0) + 1
-                    if (plate.material.tileCropLeft() > 0) tileCrops += plate.material.tileCropLeft()
-                    if (!circular(view)) {
-                        val role = cardRoots[view] ?: resource(view) ?: view.javaClass.simpleName
-                        inputOwners.add("$role/${SystemUiNativePathGlass.debugInput(view)}")
-                        plate.material.controlledCrop()?.let { crop -> controlCrops.add("$role/$crop") }
-                    }
-                }
-            }
-        }
-        return panels.entries.joinToString(prefix = " panelDrag(offsetPx/lenses)=", separator = ",") { (panel, count) ->
-            "${SystemUiSampling.panelVerticalDistance(panel)}/$count"
-        } + " cardLenses=" + targets.joinToString(",") + " panelMaterialY=" +
-            panels.keys.joinToString(",") { SystemUiSampling.panelMaterialY(it).toString() } +
-            " rectangularInputs=" + inputOwners.joinToString(",") + " leftTileCrops=" + tileCrops.joinToString(",") +
-            " controlCrops=" + controlCrops.joinToString(",") + " backdropAngles=" + backdropRotations.joinToString(",") +
-            " notificationModal=" + modal.joinToString(",") + " modalBlur=" + SystemUiBlur.modalStatus() +
-            " wideTileRadii=" + SystemUiControlGeometry.wideTileStatus() +
-            " volume(scope/nativeBase/replaced)=" + volume.joinToString(",") + " mediaPanel(radius/native/continuous/input)=$mediaPanel"
-    }
-
-    private fun lockCardStatus(): String {
-        val counts = mutableMapOf<String, Int>()
-        plates.forEach { (view, plate) ->
-            if (!view.isShown || view.alpha <= 0f || view.windowVisibility != View.VISIBLE) return@forEach
-            val role = when {
-                plate.notification -> "row"
-                notificationMedia.containsKey(view) -> "media"
-                else -> return@forEach
-            }
-            if (modeFor(view, plate) != SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION) return@forEach
-            val state = when {
-                plate.nativeBase || plate.secondaryReplaced -> "shade"
-                plate.owned -> plate.material.lockCardState()
-                else -> "native"
-            }
-            val key = "$role/$state"
-            counts[key] = (counts[key] ?: 0) + 1
-        }
-        return "lockEnabled=${config?.lockEnabled} lockBlurPx=${config?.lockBlurPx} lockMaterial=${config?.lockMaterial?.key} lockCards=$counts"
-    }
-
-    fun connect(context: Context) {
-        if (!io.github.offlineglass.BuildConfig.DEBUG || probeConnected) return
-        context.registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                if (isOrderedBroadcast) resultData = "pid=${android.os.Process.myPid()} liquid=${config?.usesShadeLiquidGlass}" +
-                    " ${lockCardStatus()}" +
-                    " master=${config?.enabled} ${SystemUiShadeBlend.status()} hosts=${plates.size} rowDraws=$notificationDraws otherDraws=$controlDraws" +
-                    " nativeSliderFills=${sliderFills.size} nativeSliderIndicators=${SystemUiControlBlend.indicatorCount()} solidSliderFills=${SystemUiSliderColor.activeCount()} activeSdfMorphs=${sdfMorphs.size} volumeMorphLensDraws=$volumeMorphPanelDraws/$volumeMorphSliderDraws volumeContours=${SystemUiVolumeContour.status()}" +
-                    (if (intent?.getBooleanExtra("panelDrag", false) == true) panelDragStatus() + " " + SystemUiVolumePopup.status() + " nativeScale=" + SystemUiBlur.debugScales() else "") +
-                    " ${SystemUiNativePathGlass.dump()} ${SystemUiControlArrangement.status()} headerMask=${SystemUiShadeHeader.draws} scalePercent=${SystemUiBlur.scalePercent(config)} contracts=${diagnostics.joinToString(" | ")}"
-            }
-        }, IntentFilter("io.github.aaandkk.myhyperos.action.SYSTEMUI_RENDER_STATUS"), android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
-        probeConnected = true
-        if (io.github.offlineglass.BuildConfig.DEBUG) context.registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                // Explicit, signature-protected, one-shot inspection. No capture,
-                // setting mutation or recurring pixel readback is introduced.
-                val directory = java.io.File(context.cacheDir, "systemui-input-probe").apply { mkdirs() }
-                val lines = mutableListOf("uptime=${android.os.SystemClock.uptimeMillis()} ${SystemUiWake.debugState()}")
-                var index = 0
-                eachScene { lines += it.debugSnapshot(directory, index++) }
-                plates.forEach { (view, plate) ->
-                    if (plate.notification && plate.owned) lines += "notification shown=${view.isShown} window=${view.windowVisibility} alpha=${view.alpha} scope=${SystemUiScope.mode(view)} ${plate.material.debugState()}"
-                }
-                java.io.File(directory, "state.txt").writeText(lines.joinToString("\n"))
-                diagnostic("one-shot input snapshot saved")
-            }
-        }, IntentFilter("io.github.aaandkk.myhyperos.action.DEBUG_SYSTEMUI_INPUT"), ConfigContract.CONFIG_SYNC_PERMISSION, main, Context.RECEIVER_EXPORTED)
-    }
+    fun connect(context: Context) = Unit
 
     fun applyConfig(value: GlassConfig?) {
         val glass = value?.copy(
@@ -866,24 +765,19 @@ internal object SystemUiGlass {
         if (config == glass) return
         val previous = config
         config = glass
+        configGeneration++
         if (previous?.lockShortcut != glass?.lockShortcut || previous?.lockMaterial != glass?.lockMaterial ||
             previous?.lockEnabled != glass?.lockEnabled || previous?.lockBlurPx != glass?.lockBlurPx ||
             previous?.enabled != glass?.enabled) {
-            SystemUiLockscreen.refresh()
             if (previous != null && glass != null &&
                 previous.copy(lockShortcut = glass.lockShortcut, lockMaterial = glass.lockMaterial,
                     lockEnabled = glass.lockEnabled, lockBlurPx = glass.lockBlurPx) == glass) {
                 val switchChanged = previous.lockEnabled != glass.lockEnabled
                 if (switchChanged || previous.lockMaterial != glass.lockMaterial || previous.lockBlurPx != glass.lockBlurPx) {
-                    eachScene {
-                        if (it.mode == SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION || it.mode == SystemUiScope.Mode.KEYGUARD)
-                            it.configChanged(previous, glass)
-                    }
                     plates.entries.toList().forEach { (view, plate) ->
                         val mode = modeFor(view, plate)
                         if (mode != SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION && mode != SystemUiScope.Mode.KEYGUARD) return@forEach
                         if (switchChanged || previous.lockMaterial != glass.lockMaterial) {
-                            if (!enabled(mode, glass)) plate.leaveScene()
                             plate.clearNativeCurve(view)
                             if (switchChanged && plate.notification) {
                                 runCatching { refreshNotificationRadius?.invoke(view) }
@@ -898,6 +792,11 @@ internal object SystemUiGlass {
             }
         }
         SystemUiIslandExpanded.refresh()
+        SystemUiMediaCoverCorners.refresh()
+        SystemUiFocusNotificationCorners.refresh()
+        SystemUiMediaAmbientLight.refreshCorners()
+        if (previous?.systemUiHeaderGradientBlur != glass?.systemUiHeaderGradientBlur ||
+            previous?.enabled != glass?.enabled) SystemUiShadeHeader.refresh()
         if (previous?.enabled != glass?.enabled) SystemUiMediaCardArtwork.refresh()
         if (previous?.systemUiControlRadii != glass?.systemUiControlRadii) {
             SystemUiControlGeometry.setOverrides(glass?.systemUiControlRadii.orEmpty())
@@ -905,26 +804,10 @@ internal object SystemUiGlass {
         if (previous?.enabled != glass?.enabled || previous?.systemUiControlRadii != glass?.systemUiControlRadii ||
             previous?.systemUiShadeCornerPercent != glass?.systemUiShadeCornerPercent ||
             previous?.systemUiGlasmioCurve != glass?.systemUiGlasmioCurve) SystemUiMediaCardCorners.refresh()
-        SystemUiSliderColor.refresh(previous, glass)
-        if (previous?.systemUiShadeBackgroundBlendPercent != glass?.systemUiShadeBackgroundBlendPercent ||
-            SystemUiShadeBlend.percent(previous) != SystemUiShadeBlend.percent(glass)) {
-            SystemUiShadeBlend.refresh()
-            SystemUiControlBlend.refresh()
-            plates.forEach { (view, plate) ->
-                if (plate.notification || plate.neutralColors != null && plate.secondaryReplaced) view.invalidate()
-            }
-            if (previous != null && glass != null &&
-                previous.copy(systemUiShadeBackgroundBlendPercent = glass.systemUiShadeBackgroundBlendPercent) == glass) return
-        }
-        // if (previous?.enabled != glass?.enabled) SystemUiMediaLayout.refresh()
-        val materialChanged = enabled(SystemUiScope.Mode.SHADE, previous) != enabled(SystemUiScope.Mode.SHADE, glass)
-        if (materialChanged) SystemUiThemeMaterial.refresh()
-        if (materialChanged || SystemUiBlur.scalePercent(previous) != SystemUiBlur.scalePercent(glass)) SystemUiBlur.refreshScale()
+        if (SystemUiBlur.scalePercent(previous) != SystemUiBlur.scalePercent(glass)) SystemUiBlur.refreshScale()
         if (SystemUiBlur.fraction(previous) != SystemUiBlur.fraction(glass)) SystemUiBlur.configure()
-        else if (materialChanged) SystemUiBlur.refreshNotificationModals()
         SystemUiPanels.configChanged()
         SystemUiVolumePopup.configChanged()
-        eachScene { it.configChanged(previous, glass) }
         plates.entries.toList().forEach { (view, plate) ->
             if (plate.notification && (previous?.systemUiNotificationCornerPercent != glass?.systemUiNotificationCornerPercent ||
                 previous?.lockEnabled != glass?.lockEnabled ||
@@ -936,10 +819,8 @@ internal object SystemUiGlass {
                 plate.clearNativeCurve(view)
                 if (plate.notification) (view.parent as? View)?.invalidateOutline()
             }
-            if (!enabled(modeFor(view))) plate.leaveScene()
             if (!nativeCurve(view)) plate.clearNativeCurve(view)
             view.invalidateOutline()
-            SystemUiFusionLayout.geometryChanged(view)
             sliderCornerContainers[view]?.get()?.invalidateOutline()
             view.invalidate()
         }
@@ -951,15 +832,11 @@ internal object SystemUiGlass {
         val handles = mutableListOf<XC_MethodHook.Unhook>()
         pluginHooks[loader] = handles
         SystemUiMediaCardArtwork.install(loader, handles)
+        SystemUiMediaCoverCorners.installPlugin(loader, handles)
         val panelColors = lazy(LazyThreadSafetyMode.NONE) { SystemUiPanelPalette.read(loader) }
         SystemUiControlGeometry.install(loader, handles)
-        SystemUiControlArrangement.install(loader, handles, panelColors)
-        SystemUiButtonColors.install(loader, handles)
-        SystemUiMotion.installPlugin(loader, handles)
-        SystemUiFusionLayout.install(loader, handles)
-        // runCatching { SystemUiFusionNavigation.install(loader) }
-            // .onFailure { diagnostic("fusion navigation contract: ${it.message}") }
-        // SystemUiFusionCardMotion.installControlCenter(loader, handles)
+        // MyHyperOS: keep native Control Center & Fusion Device Center layout/spacing untouched.
+        // Perf: skip SystemUiButtonColors & SystemUiMotion.installPlugin (liquid-glass-only).
         SystemUiSampling.install(loader, handles)
         SystemUiPanels.install(loader, handles, panelColors)
         notificationColors = panelColors.value.current()
@@ -998,9 +875,7 @@ internal object SystemUiGlass {
                     if (!p.hasThrowable() && resource(view) == "big_tile" && p.args[0] != null) {
                         val active = state.getInt(p.args[0]) == 2
                         (spec.get(p.args[0]) as? String)?.let {
-                            val key = "card:$it"
-                            SystemUiControlGeometry.identify(view, key)
-                            SystemUiControlOrder.updateCardLabel(view, key, active)
+                            SystemUiControlGeometry.identify(view, "card:$it")
                         }
                         highlight(view, active)
                     }
@@ -1028,7 +903,6 @@ internal object SystemUiGlass {
                 it.parameterTypes[1] == Boolean::class.javaPrimitiveType && it.parameterTypes[2] == Boolean::class.javaPrimitiveType }
             val state = update.parameterTypes[0].getField("state").apply { require(this.type == Int::class.javaPrimitiveType) }
             val spec = update.parameterTypes[0].getField("spec").apply { require(this.type == String::class.java) }
-            val label = update.parameterTypes[0].getField("label").apply { require(this.type == CharSequence::class.java) }
             handles.add(XposedBridge.hookMethod(update, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val owner = p.thisObject as? View ?: return
@@ -1042,15 +916,8 @@ internal object SystemUiGlass {
                     register(image, false, true)
                     val tileState = state.getInt(p.args[0])
                     val tileSpec = spec.get(p.args[0]) as? String
-                    val text = if (tileSpec == "bt") {
-                        val resources = image.resources
-                        val id = resources.getIdentifier("quick_settings_bluetooth_label", "string", "com.android.systemui")
-                        if (id == 0) label.get(p.args[0]) as? CharSequence else resources.getText(id)
-                    } else label.get(p.args[0]) as? CharSequence
-                    SystemUiControlGeometry.updateTileLabel(owner, image, text, tileState)
                     (tileSpec?.let { "tile:$it" } ?: SystemUiControlGeometry.tileKey(owner))?.let { key ->
                         SystemUiControlGeometry.identify(image, key)
-                        reportTileIcon(owner, image, key, text)
                     }
                     highlight(image, tileState == 2)
                 }
@@ -1075,8 +942,6 @@ internal object SystemUiGlass {
                 .onFailure { diagnostic("detail footer contract: ${it.message}") }.getOrNull()
             fun matches(token: Any?, from: Any?, to: Any?) = token != null && (token === from || token === to)
             fun adopt(view: View, from: Any?, to: Any? = null) {
-                if (view !is android.widget.TextView && resource(view) != "progress")
-                    SystemUiControlBlend.observeMaterialBackground(view)
                 if (from === deviceCircle || to === deviceCircle) {
                     if (resource(view) != "container" || view.parent?.javaClass?.name !=
                         "miui.systemui.controlcenter.panel.main.devicecenter.customview.CustomRootView") {
@@ -1172,11 +1037,7 @@ internal object SystemUiGlass {
                                     resource(inner) == "toggle_slider_inner") {
                                     slider(background)
                                     bindSliderContainer(background, inner)
-                                    fill(progress, background, "toggle_slider_progress_color")
-                                    val iconId = root.resources.getIdentifier("icon", "id", "miui.systemui.plugin")
-                                    if (iconId != 0) inner.findViewById<View>(iconId)
-                                        ?.takeIf { it is ImageView && it.parent === inner }
-                                        ?.let(SystemUiControlBlend::preserveIndicator)
+                                    fill(progress, background)
                                     val inMirror = mirror.invoke(p.thisObject) == true
                                     if (inMirror != mirrorTracks.containsKey(background)) {
                                         if (inMirror) {
@@ -1219,97 +1080,23 @@ internal object SystemUiGlass {
     }
 
     private fun hookBackgroundAndMaterial() {
-        // Keep the original drawable, its callback, state, tint and vendor blur.
-        // Record optics after the actual background and before labels/children.
-        fun drawOptics(view: View, plate: Plate, canvas: Canvas) {
-            canvas.translate(view.scrollX.toFloat(), view.scrollY.toFloat())
-            plate.material.setBounds(0, 0, view.width, view.height)
-            plate.material.draw(canvas)
-        }
-        // One-layer tile images contain only the glyph. Multi-layer images
-        // have one or two additional native state-color layers before it.
-        fun layeredTile(drawable: Drawable?) = drawable?.javaClass == LayerDrawable::class.java &&
-            (drawable as LayerDrawable).numberOfLayers in 2..3
-        val iconDraw = SystemUiMemberContract.unique(ImageView::class.java, "onDraw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(iconDraw, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val image = p.thisObject as ImageView
-                SystemUiLockscreen.draw(image, p.args[0] as Canvas)
-                val card = SystemUiControlGeometry.wideTile(image) ?: return
-                val plate = plates[image] ?: return
-                if (image.width <= 0 || image.height <= 0) return
-                val canvas = p.args[0] as Canvas
-                val drawable = image.drawable
-                val layers = (drawable as? LayerDrawable)?.takeIf { it.numberOfLayers in 1..3 }
-                val glyphIndex = layers?.numberOfLayers?.minus(1) ?: 0
-                val glyph = layers?.getDrawable(glyphIndex) ?: drawable
-                val metrics = card.metrics
-                val save = canvas.save()
-                try {
-                    canvas.translate(image.scrollX.toFloat(), image.scrollY.toFloat())
-                    val smoothing = config?.let { cornerSmoothing(image, it) } ?: 0f
-                    canvas.clipPath(plate.material.outline(image.width.toFloat(), image.height.toFloat(),
-                        radius(image), smoothing))
-                    fun draw(part: Drawable, left: Int, top: Int, width: Int, height: Int) {
-                        card.bounds.set(part.bounds)
-                        try {
-                            part.setBounds(left, top, left + width, top + height)
-                            part.draw(canvas)
-                        } finally { part.bounds = card.bounds }
-                    }
-                    if (layers != null) for (index in 0 until glyphIndex)
-                        draw(layers.getDrawable(index), 0, 0, image.width, image.height)
-                    if (plate.nativeBase && image.alpha > 0f && sdfMorphs[image] != false) {
-                        plate.material.setBounds(0, 0, image.width, image.height)
-                        plate.material.draw(canvas)
-                    }
-                    if (glyph != null) {
-                        val size = minOf(metrics.iconSize, image.height)
-                        val viewport = layers?.getLayerWidth(glyphIndex)?.takeIf { it > 0 }?.coerceAtMost(size) ?: size
-                        val extent = card.glyphExtent(glyph, viewport)
-                        draw(glyph, metrics.iconStart + (size - extent) / 2,
-                            (image.height - extent) / 2, extent, extent)
-                    }
-                    val label = SystemUiControlGeometry.tileLabel(image)
-                    if (label != null && label.text.isNotEmpty()) {
-                        val left = metrics.labelLeft(image.width)
-                        val available = (image.width - left - metrics.labelEnd).coerceAtLeast(0)
-                        val paint = card.paint
-                        if (card.label != label || card.measuredWidth != available) {
-                            paint.textSize = metrics.titleSize.toFloat()
-                            paint.typeface = android.graphics.Typeface.create("mipro-medium", android.graphics.Typeface.NORMAL)
-                            paint.color = label.color
-                            card.displayText = android.text.TextUtils.ellipsize(label.text, paint,
-                                available.toFloat(), android.text.TextUtils.TruncateAt.END).toString()
-                            card.label = label
-                            card.measuredWidth = available
-                        }
-                        canvas.drawText(card.displayText, left.toFloat(),
-                            (image.height - paint.ascent() - paint.descent()) * .5f, paint)
-                    }
-                    p.result = null
-                } catch (error: Exception) { renderFailed(image, error) }
-                finally { canvas.restoreToCount(save) }
-            }
-        })
+        // MyHyperOS perf: removed all dead global View/ViewGroup/ImageView/Drawable hooks
+        // (ImageView.onDraw, ViewGroup.dispatchDraw, ViewGroup.drawChild, LayerDrawable.draw,
+        // View.setOutlineProvider, View.setClipToOutline, View.setBackgroundDrawable,
+        // ImageView.setImageDrawable, View.invalidateOutline, View.setMiViewMaterialType,
+        // View.setMiViewBlurMode) — none are needed in pure native-material Glasmio mode.
         val backgroundDraw = SystemUiMemberContract.unique(View::class.java, "drawBackground", Void.TYPE, Canvas::class.java)
         XposedBridge.framework().hook(backgroundDraw)
             .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH).intercept { chain ->
+                if (plates.isEmpty()) return@intercept chain.proceed()
                 val v = chain.thisObject as View
-                val plate = plates[v] ?: run {
-                    val result = chain.proceed()
-                    SystemUiIslandExpanded.draw(v, chain.args[0] as Canvas)
-                    return@intercept result
-                }
-                if (plate.secondaryReplaced && SystemUiVolumeContour.sharesSliderBackdrop(v)) return@intercept null
-                val canvas = chain.args[0] as Canvas
-                // Some native states have an ordinary tinted Drawable in addition to the
-                // Bionics pass. Keep its state and pixels inside the same material contour.
-                val result = if (plate.secondaryReplaced) null else if (!plate.owned && v.background != null &&
+                val plate = plates[v] ?: return@intercept chain.proceed()
+                if (v.background != null &&
                     (SystemUiControlGeometry.compactNetwork(v) || cardRoots[v] == "fusion" && config?.enabled == true ||
                         (config?.systemUiGlasmioCurve == true || plate.nativeRadiusOnly || SystemUiControlGeometry.usesSliderCardCurve(v)) && nativeCurve(v)) &&
                     v.width > 0 && v.height > 0
                 ) {
+                    val canvas = chain.args[0] as Canvas
                     val smoothing = config?.let { cornerSmoothing(v, it) } ?: 0f
                     val contour = plate.material.outline(v.width.toFloat(), v.height.toFloat(), radius(v), smoothing)
                     val save = canvas.save()
@@ -1320,178 +1107,19 @@ internal object SystemUiGlass {
                         chain.proceed()
                     } finally { canvas.restoreToCount(save) }
                 } else chain.proceed()
-                if (!plate.nativeBase || plate.notification || plate.drawSecondaryOnDispatch(v) ||
-                    sdfMorphs[v] == false || v.alpha <= 0f || cardRoots.containsKey(v) || brightnessTracks.containsKey(v) ||
-                    SystemUiControlGeometry.wideTile(v) != null ||
-                    plate.icon && layeredTile((v as ImageView).drawable)) return@intercept result
-                val save = canvas.save()
-                try { drawOptics(v, plate, canvas) } finally { canvas.restoreToCount(save) }
-                result
             }
-        // Container materials are drawn before their content, including on
-        // Android's skip-background fast path.
-        val dispatch = SystemUiMemberContract.unique(ViewGroup::class.java, "dispatchDraw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(dispatch, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val host = p.thisObject as ViewGroup
-                val plate = plates[host] ?: return
-                if (!plate.nativeBase || host.alpha <= 0f ||
-                    (!cardRoots.containsKey(host) && !plate.drawSecondaryOnDispatch(host))) return
-                val canvas = p.args[0] as Canvas
-                val save = canvas.save()
-                try { drawOptics(host, plate, canvas) } finally { canvas.restoreToCount(save) }
-            }
-        })
-        // Composite once between the crossfading native track backgrounds and the
-        // independently clipped progress. The icon and fill keep their own display lists.
-        val drawChild = SystemUiMemberContract.unique(ViewGroup::class.java, "drawChild", Boolean::class.javaPrimitiveType,
-            Canvas::class.java, View::class.java, Long::class.javaPrimitiveType)
-        XposedBridge.framework().hook(drawChild)
-            .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH).intercept { chain ->
-                val child = chain.args[1] as View
-                if (SystemUiControlStacks.hidesNativeChild(chain.thisObject, child)) return@intercept false
-                val canvas = chain.args[0] as Canvas
-                SystemUiHeadsUpShadow.drawBehind(chain.thisObject, child, canvas)
-                val track = brightnessFills[child]?.get() ?: return@intercept chain.proceed()
-                val plate = plates[track]
-                val mask = brightnessTracks[track]
-                if (mask != null && plate != null && track.parent === chain.thisObject &&
-                    mask.fill.get() === child && plate.nativeBase && track.isShown && enabled(modeFor(track))) {
-                    val save = canvas.save()
-                    try {
-                        mask.exclude(canvas, child)
-                        canvas.translate(track.left.toFloat(), track.top.toFloat())
-                        canvas.concat(track.matrix)
-                        drawOptics(track, plate, canvas)
-                    } finally { canvas.restoreToCount(save) }
-                }
-                chain.proceed()
-            }
-        val layersDraw = SystemUiMemberContract.unique(LayerDrawable::class.java, "draw", Void.TYPE, Canvas::class.java)
-        XposedBridge.hookMethod(layersDraw, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val layers = p.thisObject as LayerDrawable
-                val image = layers.callback as? ImageView ?: return
-                val plate = plates[image] ?: return
-                if (!plate.nativeBase || !plate.icon || image.drawable !== layers || !layeredTile(layers)) return
-                val inverse = plate.iconInverse
-                if (!image.imageMatrix.invert(inverse)) return
-                val canvas = p.args[0] as Canvas
-                val glyph = layers.numberOfLayers - 1
-                if (!(plate.statefulControl && plate.secondaryReplaced)) {
-                    for (index in 0 until glyph) layers.getDrawable(index)?.draw(canvas)
-                }
-                val save = canvas.save()
-                try {
-                    canvas.concat(inverse)
-                    canvas.translate(-image.paddingLeft.toFloat(), -image.paddingTop.toFloat())
-                    drawOptics(image, plate, canvas)
-                } finally { canvas.restoreToCount(save) }
-                layers.getDrawable(glyph)?.draw(canvas)
-                p.result = null
-            }
-        })
-        XposedBridge.hookMethod(View::class.java.getDeclaredMethod("onWindowVisibilityChanged", Int::class.javaPrimitiveType), object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (p.args[0] != View.VISIBLE) plates[p.thisObject]?.trim()
-            }
-        })
         XposedBridge.hookAllMethods(View::class.java, "dispatchAttachedToWindow", object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
+                if (candidates.isEmpty()) return
                 val v = p.thisObject as? View ?: return
                 val role = candidates[v] ?: return
                 register(v, role.first, role.second)
             }
         })
-        XposedBridge.hookAllMethods(View::class.java, "setOutlineProvider", object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
-                val plate = plates[p.thisObject] ?: return
-                if (plate.notification || (!plate.owned && !plate.secondaryOwnsOutline)) return
-                if (p.args[0] !== plate.provider) plate.outline = p.args[0] as? ViewOutlineProvider
-                p.args[0] = plate.provider
-            }
-        })
-        XposedBridge.hookAllMethods(View::class.java, "setClipToOutline", object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (!p.hasThrowable()) SystemUiSliderColor.update(p.thisObject as View)
-            }
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
-                val plate = plates[p.thisObject] ?: return
-                if (!plate.fusionClip && (!plate.owned || plate.fillClip == null)) return
-                plate.nativeClip = p.args[0] as Boolean
-                p.args[0] = true
-            }
-        })
-        XposedBridge.hookAllMethods(View::class.java, "setBackgroundDrawable", object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
-                fusionIcons[p.thisObject]?.let {
-                    it.background = p.args[0] as? Drawable
-                    p.args[0] = it.deviceCircle
-                    return
-                }
-                val plate = plates[p.thisObject] ?: return
-                if (plate.notification || !plate.owned || !enabled()) return
-                plate.background = p.args[0] as? Drawable
-                p.args[0] = plate.material
-            }
-        })
-        XposedBridge.hookAllMethods(ImageView::class.java, "setImageDrawable", object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (writing) return
-                val plate = plates[p.thisObject] ?: return
-                if (!plate.icon || !plate.owned || !enabled()) return
-                val original = p.args[0] as? Drawable
-                plate.image = original
-                p.args[0] = foreground(original)
-            }
-        })
-        runCatching {
-            val getter = SystemUiMemberContract.unique(View::class.java, "getMiViewBlurMode", Int::class.javaPrimitiveType)
-            val update = SystemUiMemberContract.unique(View::class.java, "invalidateOutline", Void.TYPE)
-            XposedBridge.hookMethod(update, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!p.hasThrowable()) SystemUiSliderColor.geometryChanged(p.thisObject as View)
-                }
-            })
-            SystemUiSliderColor.install(getter)
-        }.onFailure { diagnostic("solid slider fill contract: ${it.message}") }
-        for (name in listOf("setMiViewMaterialType", "setMiViewBlurMode")) {
-            val method = View::class.java.declaredMethods.singleOrNull { it.name == name && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) }
-            if (method == null) { diagnostic("platform $name unavailable"); continue }
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (name == "setMiViewBlurMode" && !p.hasThrowable()) SystemUiSliderColor.update(p.thisObject as View)
-                }
-
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (writing) return
-                    fusionIcons[p.thisObject]?.let {
-                        val index = if (name == "setMiViewBlurMode") 1 else 0
-                        it.modes[index] = p.args[0] as Int
-                        p.args[0] = 0
-                        return
-                    }
-                    val plate = plates[p.thisObject] ?: return
-                    if ((!plate.owned && !plate.secondaryReplaced) || !enabled()) return
-                    plate.nativeValues[method] = p.args[0] as Int
-                    p.args[0] = 0
-                }
-            })
-        }
     }
 
     private fun foreground(drawable: Drawable?): Drawable? =
         if (drawable is LayerDrawable && drawable.numberOfLayers in 2..3) drawable.getDrawable(drawable.numberOfLayers - 1) else drawable
-
-    fun reportTileIcon(owner: View, image: ImageView, key: String, label: CharSequence?) {
-        val drawable = image.drawable
-        val glyph = (drawable as? LayerDrawable)?.takeIf { it.numberOfLayers in 1..3 }
-            ?.let { it.getDrawable(it.numberOfLayers - 1) } ?: drawable
-        SystemUiControlOrder.updateTileIcon(owner, image, key, label, glyph)
-    }
 
     private fun register(view: View, notification: Boolean, icon: Boolean = false): Plate {
         plates[view]?.let {
@@ -1580,7 +1208,7 @@ internal object SystemUiGlass {
             it.outline!!.getOutline(view, it.nativeOutline)
             if (!it.nativeOutline.isEmpty && it.nativeOutline.radius >= 0f) return it.nativeOutline.radius
         }
-        if (sdfMorphs[view] == true || SystemUiVolumeContour.hostOf(view) != null) {
+        if (sdfMorphs[view] == true) {
             val outline = plates[view]?.nativeOutline
             val provider = view.outlineProvider
             if (outline != null && provider != null) {
@@ -1605,6 +1233,15 @@ internal object SystemUiGlass {
             value.setEmpty()
             native.getOutline(view, value)
             if (!value.isEmpty && (value.radius > 0f || value.radius == 0f && native !== ViewOutlineProvider.BACKGROUND)) return value.radius
+        }
+        sliderCornerContainers[view]?.get()?.takeIf { view.parent === it }?.let { container ->
+            val provider = container.outlineProvider
+            if (provider != null) {
+                val value = plates[view]?.nativeOutline ?: Outline()
+                value.setEmpty()
+                provider.getOutline(container, value)
+                if (!value.isEmpty && value.radius > 0f) return value.radius
+            }
         }
         val resources = view.resources
         val notification = view.context.packageName == PACKAGE &&
@@ -1675,18 +1312,16 @@ internal object SystemUiGlass {
         }
         private fun updateNativeCurve(v: View, mode: SystemUiScope.Mode, island: Boolean) {
             if (fillClip != null || owned) return
-            if (SystemUiVolumeContour.hostOf(v) != null) {
-                // The grouped contour includes the native color layers. Rebuilding
-                // a second native path-glass atlas here would add another rim.
-                clearNativeCurve(v)
-                return
-            }
             if (nativeCurve(v, mode, island)) {
                 if (nativeRadiusOnly || config?.systemUiGlasmioCurve == true) {
-                    // Do not combine the vendor smooth flag and a custom atlas.
-                    sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
-                    SystemUiNativeCorners.clear(v)
-                    SystemUiNativePathGlass.update(v)
+                    // Use Xiaomi's native PATH_MODE MiDrawGlassPath when MiGlass is active.
+                    // Fall back to native smooth corners for non-MiGlass blur surfaces.
+                    if (SystemUiNativePathGlass.update(v)) {
+                        sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
+                        SystemUiNativeCorners.clear(v)
+                    } else {
+                        SystemUiNativeCorners.update(v)
+                    }
                     return
                 }
                 // The liquid lens already renders its own continuous contour. A second
@@ -1899,52 +1534,15 @@ internal object SystemUiGlass {
             runCatching {
                 val view = target.get() ?: return true
                 if (fusionIcons.containsKey(view)) return true
-                // Keep the retained nodes in place. Resume before the first
-                // nonzero frame, including a reversal in the middle of a spring.
-                if (nativeBase && !notification && !secondary && SystemUiScope.hiddenMainPanel(view)) {
-                    trim()
-                    return true
-                }
                 val brightness = brightnessTracks[view]
                 if (!view.isShown || view.windowVisibility != View.VISIBLE || view.alpha <= 0f && brightness == null) {
-                    if (notification) SystemUiHeadsUpShadow.sync(view, false)
                     trim()
                     return true
                 }
                 val mode = modeFor(view, this)
                 val island = SystemUiScope.isIslandWindow(view)
-                if (!ready(view, mode, island) && !nativeBase) restore()
-                if (notification && material.modalSource == null) SystemUiHeadsUpShadow.sync(view, owned)
-                if (nativeBase && brightness?.update() == true) (view.parent as? View)?.invalidate()
-                if (nativeBase && !(secondaryReplaced && isNativeSdfMorph(view))) material.refreshShadeCrop(view)
-                if (!secondaryReplaced && !sdfMorphs.containsKey(view)) updateNativeCurve(view, mode, island)
-                if (trimmed && nativeBase) {
-                    view.invalidate()
-                    if (mirrorTracks.containsKey(view)) (view.parent as? View)?.invalidate()
-                }
+                if (!sdfMorphs.containsKey(view)) updateNativeCurve(view, mode, island)
                 trimmed = false
-                if (secondaryOwnsOutline && (outlineWidth != view.width || outlineHeight != view.height)) {
-                    outlineWidth = view.width
-                    outlineHeight = view.height
-                    view.invalidateOutline()
-                }
-                if (owned && !(view.isDirty && notification && SystemUiHeadsUp.isDragging(view))) material.refreshGeometry()
-                if (owned && !notification) {
-                    val v = view
-                    val radiusBits = radius(v).toBits()
-                    val smoothingBits = (config?.let { cornerSmoothing(v, it) } ?: -1f).toBits()
-                    val fillKey = fillClip?.key(v, outline)
-                    if (outlineWidth != v.width || outlineHeight != v.height || outlineRadiusBits != radiusBits ||
-                        outlineSmoothingBits != smoothingBits || outlineFillKey != fillKey) {
-                        outlineWidth = v.width
-                        outlineHeight = v.height
-                        outlineRadiusBits = radiusBits
-                        outlineSmoothingBits = smoothingBits
-                        outlineFillKey = fillKey
-                        v.invalidateOutline()
-                        v.invalidate()
-                    }
-                }
             }.onFailure {
                 target.get()?.let(::clearNativeCurve)
                 diagnostic("plate: ${it.javaClass.simpleName}")
@@ -2082,8 +1680,9 @@ internal object SystemUiGlass {
         fun backgroundAlpha(view: View) = (background.get(view) as? Drawable)?.alpha ?: 255
         private val corners = SystemUiMemberContract.unique(backgroundClass, "getCornerRadii", FloatArray::class.java)
         fun height(view: View) = actualHeight.invoke(view) as Int
+        fun isExpanding(view: View): Boolean = fields.getValue("mExpandAnimationRunning").getBoolean(view)
         fun launchRadii(view: View): FloatArray? {
-            if (!fields.getValue("mExpandAnimationRunning").getBoolean(view)) return null
+            if (!isExpanding(view)) return null
             return (corners.invoke(view) as FloatArray).takeIf { it.size == 8 }
                 ?.let { SystemUiHeadsUp.resolveCorners(view, it) }
         }

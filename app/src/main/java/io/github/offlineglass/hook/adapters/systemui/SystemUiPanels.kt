@@ -51,24 +51,12 @@ internal object SystemUiPanels {
         require(view.parent is ViewGroup && view.resources.getResourceEntryName(view.id) == "volume_column_slider")
         SystemUiGlass.slider(view, radius = radius(owner, binding.radius), secondary = embedded, controlColors = colors)
         val root = view.parent as ViewGroup
-        id(root, "volume_column_icon")?.takeIf { it is ImageView && it.parent === root }
-            ?.let(SystemUiControlBlend::preserveIndicator)
-        val scope = SystemUiWindowBlur.scope(root)
-        val grouped = embedded == true || scope == SystemUiScope.Mode.SHADE ||
-            SystemUiMaterial.livePopup && (embedded == false || scope == SystemUiScope.Mode.POPUP)
-        if (grouped) {
-            if (scope == SystemUiScope.Mode.POPUP) bindFade(root)
-            SystemUiVolumeContour.bind(root, view, root, view)
-            SystemUiGlass.bindSliderContainer(view, root)
-        }
-        val backings = listOf("volume_column_slider_bg_glass", "volume_column_slider_bg_blend").mapNotNull { name ->
-            id(root, name)?.takeIf { it.parent === root }?.also {
+        listOf("volume_column_slider_bg_glass", "volume_column_slider_bg_blend").forEach { name ->
+            id(root, name)?.takeIf { it.parent === root }?.let {
                 SystemUiGlass.slider(it, radius(owner, binding.radius), nativeDecoration = true, secondary = embedded,
                     controlColors = colors)
-                if (grouped) SystemUiVolumeContour.bind(root, view, it)
             }
         }
-        if (embedded == true && backings.size == 2) SystemUiVolumeContour.shareSliderBackdrop(root, view, backings)
         (binding.progress.invoke(owner) as? View)?.let { fill ->
             SystemUiGlass.fill(fill, view, "miui_volume_color_accent")
             val group = fill.parent as? ViewGroup
@@ -91,7 +79,6 @@ internal object SystemUiPanels {
                 if (embedded == true) {
                     SystemUiGlass.circle(it)
                     SystemUiGlass.detailButton(it, colors, it.isSelected)
-                    SystemUiVolumeContour.bind(it, it, it)
                 } else {
                     SystemUiGlass.surface(it)
                     if (embedded == false) {
@@ -103,11 +90,7 @@ internal object SystemUiPanels {
             id(button, "timer_seekbar")?.takeIf { it is SeekBar }?.let { timer ->
                 SystemUiGlass.surface(timer, secondary = embedded, controlColors = colors)
                 val group = timer.parent as? ViewGroup
-                if (group != null && (embedded == true || embedded == false && SystemUiMaterial.livePopup)) {
-                    // The standalone animator fades and scales this exact layout. A
-                    // translucent offscreen layer starves its lens of the window below.
-                    if (embedded == false && id(button, "timer_layout") === group) bindFade(group)
-                    SystemUiVolumeContour.bind(group, timer, timer)
+                if (group != null) {
                     id(group, "volume_timer_view")?.takeIf { it.parent === group }?.let {
                         volumeClips[it as? ViewGroup ?: return@let] = SystemUiFillClip(timer)
                     }
@@ -164,7 +147,6 @@ internal object SystemUiPanels {
                     else contentClips.remove(p.thisObject)
                     if (isBrightness && group != null) {
                         SystemUiGlass.preferControllerRadius(view)
-                        SystemUiVolumeContour.bind(group, view, view)
                     }
                 }
             }))
@@ -176,6 +158,54 @@ internal object SystemUiPanels {
                     }
                 }
             }))
+            // Match DetailPanelAnimator's INVISIBLE <-> VISIBLE lifecycle on the underlying
+            // Control Center media_player card so its PATH_MODE=3 RenderNode is cleanly dropped
+            // while main_panel_container scales and freshly rebuilt on collapse completion.
+            runCatching {
+                val mediaCtrl = Class.forName("miui.systemui.controlcenter.panel.secondary.media.MediaPanelController", false, loader)
+                val onVis = SystemUiMemberContract.unique(mediaCtrl, "onSecondaryVisible", Void.TYPE,
+                    Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                val getParams = type.getMethod("getPanelParams")
+                val paramsCls = Class.forName("miui.systemui.controlcenter.panel.secondary.MediaPanelParams", false, loader)
+                val getFromView = paramsCls.getMethod("getFromView")
+                val getLatestView = runCatching { paramsCls.getMethod("getLatestView") }.getOrNull()
+                val fromViewCls = Class.forName("miui.systemui.controlcenter.panel.secondary.MediaFromView", false, loader)
+                val getContentView = fromViewCls.getMethod("getContentView")
+                fun handleCard(card: View, secondaryVisible: Boolean) {
+                    if (secondaryVisible) {
+                        if (card.visibility == View.VISIBLE) card.visibility = View.INVISIBLE
+                        SystemUiNativePathGlass.clear(card)
+                    } else {
+                        if (card.visibility == View.INVISIBLE) card.visibility = View.VISIBLE
+                        val config = SystemUiGlass.config
+                        if (config?.enabled == true && config.systemUiGlasmioCurve &&
+                            card.isShown && card.width > 0 && card.height > 0) {
+                            SystemUiNativePathGlass.markDirty(card)
+                            runCatching { SystemUiNativePathGlass.update(card) }
+                            card.invalidateOutline()
+                            card.invalidate()
+                        }
+                    }
+                }
+                handles.add(XposedBridge.hookMethod(onVis, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable()) return
+                        val secondaryVisible = p.args[0] == true
+                        runCatching {
+                            val params = getParams.invoke(p.thisObject) ?: return@runCatching
+                            if (!paramsCls.isInstance(params)) return@runCatching
+                            val from = getFromView.invoke(params)
+                            val latest = getLatestView?.invoke(params)
+                            val fromCard = from?.let { getContentView.invoke(it) as? View }
+                            if (fromCard != null) handleCard(fromCard, secondaryVisible)
+                            val latestCard = if (latest != null && latest !== from) {
+                                getContentView.invoke(latest) as? View
+                            } else null
+                            if (latestCard != null && latestCard !== fromCard) handleCard(latestCard, secondaryVisible)
+                        }
+                    }
+                }))
+            }.onFailure { SystemUiGlass.diagnostic("media card visibility lifecycle: ${it.message}") }
         }
         install("side volume geometry and blur") { SystemUiVolumePopup.install(loader, handles) }
         install("volume window") {
@@ -206,11 +236,6 @@ internal object SystemUiPanels {
                 // The transparent three-dot image is inside the column, not a surface.
                 for (name in listOf("blur_frame", "miui_super_volume_collapsed_bg")) {
                     id(view, name)?.let { target ->
-                        if (name == "blur_frame" && (inCenter || SystemUiMaterial.livePopup)) {
-                            val frame = target.parent as? ViewGroup
-                            if (frame != null && id(frame, "volume_dialog")?.parent === frame)
-                                SystemUiVolumeContour.bind(frame, target, target)
-                        }
                         val ref = WeakReference(target)
                         SystemUiGlass.surface(target, radius = {
                             ref.get()?.let { (corner.invoke(null, it.context) as Int).toFloat() } ?: Float.NaN
@@ -240,13 +265,6 @@ internal object SystemUiPanels {
                     bind(p.thisObject)
                 }
             }))
-            val update = SystemUiMemberContract.unique(type, "updateExpandedH", Void.TYPE,
-                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            handles.add(XposedBridge.hookMethod(update, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!embedded.getBoolean(p.thisObject) && !SystemUiMaterial.livePopup) SystemUiGlass.nativeAnimationFrame()
-                }
-            }))
         }
         install("brightness transition layer") {
             val type = Class.forName("miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelSliderDelegate", false, loader)
@@ -273,12 +291,8 @@ internal object SystemUiPanels {
                 if (normal.parent !== group || fill.parent !== group) return
                 SystemUiGlass.preferControllerRadius(normal)
                 SystemUiGlass.bindSliderContainer(normal, group)
-                SystemUiVolumeContour.bind(group, normal, normal, layer)
-                SystemUiGlass.fill(fill, normal, "toggle_slider_detail_progress_color")
-                (icon.invoke(owner) as? ImageView)?.takeIf { it.parent === group }
-                    ?.let(SystemUiControlBlend::preserveIndicator)
+                SystemUiGlass.fill(fill, normal)
                 SystemUiGlass.bindBrightnessFill(normal, fill, true)
-                SystemUiVolumeContour.shareSliderBackdrop(group, normal, listOf(layer), drawBefore = fill)
             }
             for (semantic in listOf("applyMaterialBackground", "updateTransitionLayer", "updateBlendBlur")) {
                 val method = if (semantic == "applyMaterialBackground") SystemUiMemberContract.unique(type, semantic, Void.TYPE)
@@ -319,24 +333,19 @@ internal object SystemUiPanels {
                 val clip = volumeClips[group]
                 val track = clip?.host?.get()
                 val config = SystemUiGlass.config
-                // Record the fill boundary inside this group's own display list.
-                // A parent canvas clip is not a reliable boundary for reordered Z children.
-                val grouped = track != null && SystemUiVolumeContour.hostOf(track) != null
                 if (clip == null || track == null || group.parent !== track.parent || config?.enabled != true ||
-                    (!grouped && (SystemUiGlass.isNativeSdfMorph(track) ||
-                    !config.systemUiGlasmioCurve && SystemUiGlass.cornerSmoothing(track, config) != SystemUiGlass.SLIDER_CURVE))) return@intercept chain.proceed()
+                    SystemUiGlass.isNativeSdfMorph(track) ||
+                    (!config.systemUiGlasmioCurve && SystemUiGlass.cornerSmoothing(track, config) != SystemUiGlass.SLIDER_CURVE)) return@intercept chain.proceed()
                 val canvas = chain.args[0] as Canvas
                 val original = getRadius.invoke(group) as Int
                 val save = canvas.save()
                 try {
-                    val r = if (grouped) SystemUiGlass.radius(track) else original * SystemUiGlass.radiusScale(track)
+                    val r = original * SystemUiGlass.radiusScale(track)
                     val smoothing = SystemUiGlass.cornerSmoothing(track, config)
                     // The native container clips its children with a plain round rect.
                     // Keep its child dispatch and scope the alternate contour to this draw.
-                    if (!SystemUiVolumeContour.popupClips(track)) {
-                        if (SystemUiGlass.owns(track)) canvas.clipPath(clip.backdrop(group.width, group.height, r, smoothing))
-                        else clip.clipBackdrop(canvas, group.width, group.height, r, smoothing)
-                    }
+                    if (SystemUiGlass.owns(track)) canvas.clipPath(clip.backdrop(group.width, group.height, r, smoothing))
+                    else clip.clipBackdrop(canvas, group.width, group.height, r, smoothing)
                     setRadius.invoke(group, 0)
                 } catch (error: Exception) {
                     canvas.restoreToCount(save)

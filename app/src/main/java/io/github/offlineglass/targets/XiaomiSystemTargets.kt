@@ -5,7 +5,7 @@ import android.os.Process
 import io.github.offlineglass.BuildConfig
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
-/** These adapters target Xiaomi system software, including Xiaomi's SystemUI implementation. */
+/** These adapters target Xiaomi system software (SystemUI & SecurityCenter). */
 internal object XiaomiSystemTargets {
     const val LAUNCHER_PACKAGE = "com.miui.home"
 
@@ -17,7 +17,6 @@ internal object XiaomiSystemTargets {
 
     fun isAvailable(packageName: String): Boolean = when (packageName) {
         "com.android.systemui" -> BuildConfig.INCLUDE_SYSTEM_UI && hasXiaomiLauncher()
-        "com.miui.personalassistant" -> BuildConfig.INCLUDE_ASSISTANT && hasXiaomiLauncher()
         "com.miui.securitycenter" -> hasXiaomiLauncher()
         else -> true
     }
@@ -25,12 +24,9 @@ internal object XiaomiSystemTargets {
     fun isVisibleInManager(target: TargetSpec, installedPackages: Set<String>): Boolean = when (target.packageName) {
         "com.android.systemui" -> BuildConfig.INCLUDE_SYSTEM_UI && LAUNCHER_PACKAGE in installedPackages
         "com.miui.securitycenter" -> target.packageName in installedPackages
-        LAUNCHER_PACKAGE, "com.miui.personalassistant" -> LAUNCHER_PACKAGE in installedPackages
         else -> target.alwaysShowInManager || target.packageName in installedPackages
     }
 
-    // ModuleLoaded and PackageReady may run before an Application exists.
-    // Ask the platform package manager for this user's installed package.
     private fun hasXiaomiLauncher(): Boolean = xiaomiRom && runCatching {
         val globals = Class.forName("android.app.AppGlobals", false, null)
         val manager = HiddenApiBypass.invoke(globals, null, "getPackageManager") ?: return@runCatching false
@@ -47,12 +43,24 @@ internal object XiaomiSystemTargets {
         java.io.File(directory, "miui-framework.jar").isFile
     }
 
-    private fun readProperty(name: String): String = runCatching {
-        val process = ProcessBuilder("/system/bin/getprop", name).start()
-        try {
-            process.inputStream.bufferedReader().use { it.readLine()?.trim().orEmpty() }
-        } finally {
-            process.destroy()
+    private val systemPropGet by lazy {
+        runCatching {
+            Class.forName("android.os.SystemProperties")
+                .getMethod("get", String::class.java, String::class.java)
+        }.getOrNull()
+    }
+
+    private fun readProperty(name: String): String {
+        systemPropGet?.let { getter ->
+            runCatching { getter.invoke(null, name, "") as? String }.getOrNull()?.let { return it.trim() }
         }
-    }.getOrDefault("")
+        return runCatching {
+            val process = ProcessBuilder("/system/bin/getprop", name).start()
+            try {
+                process.inputStream.bufferedReader().use { it.readLine()?.trim().orEmpty() }
+            } finally {
+                process.destroy()
+            }
+        }.getOrDefault("")
+    }
 }

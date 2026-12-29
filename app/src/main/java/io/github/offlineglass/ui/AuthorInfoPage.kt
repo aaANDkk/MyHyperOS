@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import io.github.offlineglass.R
 
 internal const val PROJECT_GITHUB_URL = "https://github.com/big-dictator/LiquidTab"
+internal const val XIAOMIHELPER_GITHUB_URL = "https://github.com/HowieHChen/XiaomiHelper"
 internal const val MYHYPEROS_GITHUB_URL = "https://github.com/aaANDkk/MyHyperOS"
 
 @Composable
@@ -37,13 +38,31 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
         InfoLinkCard(
             miuix,
             "上游项目 · LiquidTab (GitHub)",
-            "查看原作者 big-dictator 的 LiquidTab 开源项目与完整许可（GPL-3.0）。",
+            "查看原作者 big-dictator 的 LiquidTab 开源项目（GPL-3.0）：Glasmio 连续圆角、桌面圆角内核、YouTube/闲鱼/美团底栏。",
             { uriHandler.openUri(PROJECT_GITHUB_URL) },
         )
         InfoLinkCard(
             miuix,
+            "上游项目 · HyperModifier (GitHub)",
+            "感谢 AritxOnly 的 HyperModifier 开源项目（GPL-3.0）：第三方应用底栏优化、锁屏冒号/息屏字重/快捷方式官方柔光玻璃/通知底边距。",
+            { uriHandler.openUri(HYPERMODIFIER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
+            "上游项目 · HyperCeiler (GitHub)",
+            "参考 ReChronoRain/HyperCeiler（AGPL-3.0）系统设置 Google 入口与平板/手机识别思路。",
+            { uriHandler.openUri(HYPERCEILER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
+            "上游项目 · XiaomiHelper (GitHub)",
+            "感谢 HowieHChen 的 XiaomiHelper 开源项目（GPL-3.0）：媒体通知/超级岛氛围光效与 HSV 12 色相桶优化取色算法。",
+            { uriHandler.openUri(XIAOMIHELPER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
             "MyHyperOS · GitHub",
-            "基于 LiquidTab v3.0.2 精简提取的纯 Glasmio 连续圆角分支（仅保留 HyperOS 系统界面、桌面、智能助理与手机管家圆角，去除液态玻璃与模糊材质）。",
+            "融合 LiquidTab 与 HyperModifier 精简定制的个人 HyperOS 美化模块，保持干净与官方原生材质。",
             { uriHandler.openUri(MYHYPEROS_GITHUB_URL) },
         )
     }

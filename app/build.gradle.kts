@@ -11,8 +11,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseAssistant = providers.provider { true }
-val debugAssistant = releaseAssistant
 val releaseIncludesSystemUi = true
 val scopeTemplate = layout.projectDirectory.file("xposed-scope.list")
 val scopeTasks = listOf("debug", "release").map { variant ->
@@ -43,12 +41,15 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 39
+        versionName = "1.9.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         buildConfigField("Boolean", "BETA_BUILD", "false")
         buildConfigField("boolean", "INCLUDE_SYSTEM_UI", "true")
         buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS", "false")
-        buildConfigField("boolean", "INCLUDE_ASSISTANT", releaseAssistant.get().toString())
+        buildConfigField("boolean", "INCLUDE_ASSISTANT", "false")
 
         vectorDrawables.useSupportLibrary = true
     }
@@ -81,18 +82,19 @@ android {
 
     packaging {
         jniLibs.useLegacyPackaging = false
-        jniLibs.keepDebugSymbols += "**/libliquidtab_home_*.so"
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
             "META-INF/versions/**"
         )
     }
 
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("third_party/miuix-glass/src/commonMain/kotlin"))
+
     buildTypes {
         debug {
             buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS",
                 (providers.gradleProperty("liquidtabDebugFusionTwoRows").orNull?.toBooleanStrict() ?: true).toString())
-            buildConfigField("boolean", "INCLUDE_ASSISTANT", debugAssistant.get().toString())
+            buildConfigField("boolean", "INCLUDE_ASSISTANT", "false")
             applicationIdSuffix = ""
             isMinifyEnabled = false
         }
@@ -113,17 +115,7 @@ android {
     }
 }
 
-val pythonCmd = if (org.gradle.internal.os.OperatingSystem.current().isWindows) listOf("py", "-3") else listOf("python3")
-
-val homeNativeSource = file("src/main/java/io/github/offlineglass/hook/adapters/mi_home/native")
-val buildHomeLspNative by tasks.registering(Exec::class) {
-    workingDir(rootProject.projectDir)
-    commandLine(pythonCmd + listOf(File(homeNativeSource, "inprocess/build.py").absolutePath))
-    inputs.dir(homeNativeSource)
-    outputs.dir(file("src/main/assets/mi_home_inprocess"))
-    outputs.dir(file("src/main/jniLibs/arm64-v8a"))
-}
-tasks.named("preBuild").configure { dependsOn(buildHomeLspNative, scopeTasks) }
+tasks.named("preBuild").configure { dependsOn(scopeTasks) }
 
 // Glasmio 0.1.6 has no public face-fill override for Navigation buttons.
 // Adapt the regular face color and dark backing before the renderer caches its recipe.
@@ -415,18 +407,6 @@ androidComponents.onVariants { variant ->
     variant.instrumentation.transformClassesWith(ExternalGlassSceneFactory::class.java, InstrumentationScope.ALL) {}
     variant.instrumentation.transformClassesWith(ManagerSliderFactory::class.java, InstrumentationScope.ALL) {}
     variant.instrumentation.transformClassesWith(GlasmioFaceFactory::class.java, InstrumentationScope.ALL) {}
-    val enabled = if (variant.buildType == "debug") debugAssistant else releaseAssistant
-    if (enabled.get()) {
-        val suffix = variant.name.replaceFirstChar(Char::uppercaseChar)
-        val apk = variant.artifacts.get(SingleArtifact.APK)
-        val verifier = rootProject.file("tools/tests/assistant_widget_apk.py")
-        val verify = tasks.register<Exec>("verify${suffix}AssistantWidgetApk") {
-            inputs.dir(apk)
-            inputs.file(verifier)
-            commandLine(pythonCmd + listOf(verifier.absolutePath, apk.get().asFile.absolutePath))
-        }
-        tasks.matching { it.name == "assemble$suffix" }.configureEach { dependsOn(verify) }
-    }
 }
 
 // D8 keeps the entire extended icon catalog in a non-minified APK. Give the
@@ -508,6 +488,7 @@ dependencies {
         exclude(group = "androidx.compose.material", module = "material-icons-extended")
     }
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.foundation:foundation")
     releaseImplementation("androidx.compose.material:material-icons-extended")
@@ -521,19 +502,20 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Canonical smoothed-corner geometry shared by View/Canvas and Compose.
     implementation("androidx.graphics:graphics-shapes:1.1.0")
+    implementation("io.github.kyant0:shapes:1.2.0")
 
     // Navigation 3 owns the secondary-page back stack and predictive-back transition.
     implementation("androidx.navigation3:navigation3-runtime:1.1.4")
     implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
 
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.3")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4-rc01")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4-rc01")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4-rc01")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4-rc01")
+    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.4-rc01")
     implementation("top.yukonga.miuix.kmp:miuix-navigation3-ui-android:0.9.3")
 
-    compileOnly("io.github.libxposed:api:101.0.1")
-    implementation("io.github.libxposed:service:101.0.0")
+    compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.0")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
 }

@@ -3,10 +3,8 @@ package io.github.offlineglass.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.offlineglass.config.ColorMode
 import io.github.offlineglass.config.GlassConfig
@@ -26,7 +24,6 @@ enum class ManagerPage(
 ) {
     HOME("主页", Icons.Filled.Home, Icons.Outlined.Home),
     APPS("应用", Icons.Filled.Apps, Icons.Outlined.Apps),
-    SETTINGS("设置", Icons.Filled.Settings, Icons.Outlined.Settings),
     ;
 
     val title: String get() = baseTitle
@@ -45,52 +42,16 @@ internal enum class ManagerHomeSubpage(val title: String) {
     AUTHOR("作者"),
 }
 
-internal enum class HomeParameterSection(val route: String, val title: String) {
-    MATERIAL("mi_home/material", "材质参数"),
-    DOCK("mi_home/dock", "Dock"),
-    FOLDERS_AND_WIDGETS("mi_home/folders-and-widgets", "文件夹与小组件");
-
-    val description: String?
-        get() = when (this) {
-            DOCK -> "高度 100% 为原有高度。圆角 0% 为直角。左右和底部边距同步调整，100% 为原有边距，0% 贴近屏幕边缘。松手后更新。"
-            FOLDERS_AND_WIDGETS -> null
-            MATERIAL -> "折射作用于文件夹、Dock、小组件和长按菜单。100% 为原有效果，0% 关闭折射。"
-        }
-
-    companion object {
-        fun forRoute(route: String?) = entries.firstOrNull { it.route == route }
-    }
-}
-
 internal enum class SystemUiSection(val route: String, val title: String, val summary: String) {
-    GESTURE_HINT("systemui/gesture-hint", "手势提示线", "自动隐藏与窗口跟随"),
-    ISLAND("systemui/island", "超级岛", "收起时使用连续曲线圆角"),
-    SHADE("systemui/shade", "通控中心", "自定义控制中心卡片圆角大小"),
-    LOCKSCREEN("systemui/lockscreen", "锁屏", "锁屏通知与媒体卡片连续圆角"),
-    LOCK_MATERIAL("systemui/lockscreen/material", "材质", "保持系统原生材质"),
-    SHADE_MATERIAL("systemui/shade/material", "圆角大小", "通知卡片圆角大小"),
-    SHADE_LIQUID("systemui/shade/material/liquid", "原生材质", "已锁定原生材质");
-
-    val hasSwitch get() = this == GESTURE_HINT || this == ISLAND || this == LOCKSCREEN
-
-    fun enabled(config: GlassConfig): Boolean = when (this) {
-        LOCKSCREEN -> config.lockEnabled
-        LOCK_MATERIAL -> config.usesLockGlass
-        GESTURE_HINT -> config.gestureHint
-        ISLAND -> config.systemUiIslandEnabled
-        SHADE, SHADE_MATERIAL, SHADE_LIQUID -> config.systemUiShadeEnabled
-    }
-
-    fun update(config: GlassConfig, enabled: Boolean): GlassConfig = when (this) {
-        LOCKSCREEN -> config.copy(lockEnabled = enabled)
-        LOCK_MATERIAL -> config
-        GESTURE_HINT -> config.copy(gestureHint = enabled)
-        ISLAND -> config.copy(systemUiIslandEnabled = enabled)
-        SHADE, SHADE_MATERIAL, SHADE_LIQUID -> config.copy(systemUiShadeEnabled = enabled)
-    }
+    SHADE("systemui/shade", "通控中心圆角", "自定义控制中心卡片圆角大小");
 
     companion object {
-        fun parentRoute(route: String?) = route?.substringBeforeLast('/', missingDelimiterValue = "")?.ifEmpty { null }
+        fun parentRoute(route: String?): String? {
+            if (route.isNullOrEmpty() || route.startsWith(HM_ROUTE_PREFIX) ||
+                route == SYSTEM_FRAMEWORK_ROUTE || route == SYSTEM_SETTINGS_ROUTE) return null
+            if (route == APPLOCKR_ROUTE) return SYSTEM_FRAMEWORK_ROUTE
+            return route.substringBeforeLast('/', missingDelimiterValue = "").ifEmpty { null }
+        }
         fun forRoute(route: String?) = entries.firstOrNull { it.route == route }
     }
 }
@@ -120,10 +81,6 @@ data class UiActions(
     val setSidebarGlassBlur: (Float) -> Unit,
     val setSidebarGlassRefractionRange: (Float) -> Unit,
     val setSidebarGlassRefractionStrength: (Float) -> Unit,
-    val setHomeDockMargin: (Float) -> Unit,
-    val setHomeDockHeight: (Float) -> Unit,
-    val setHomeWidgetTransparency: (Float) -> Unit,
-    val setHomeGlassBlur: (Float) -> Unit,
     val clearAppConfig: (String) -> Unit,
     val applyChanges: () -> Unit,
 )

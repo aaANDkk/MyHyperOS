@@ -13,7 +13,7 @@ internal enum class GlassMaterialMode {
         }
 
         fun usesIndependentSettings(packageName: String): Boolean =
-            packageName == "com.miui.home" || packageName == "com.android.systemui"
+            packageName == "com.android.systemui"
 
         /** Do not change adapter-owned calibration while in liquid mode. */
         fun forHost(raw: GlassConfig, adapted: GlassConfig, packageName: String): GlassConfig {

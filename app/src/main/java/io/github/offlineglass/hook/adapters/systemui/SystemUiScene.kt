@@ -207,7 +207,7 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
                 signal?.hook?.unhook()
                 val hook = XposedBridge.hookMethod(method, object : XC_MethodHook() {
                     override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.thisObject === producer.get() && SystemUiWake.ready && signalQueued.compareAndSet(false, true)) main.post {
+                        if (p.thisObject === producer.get() && signalQueued.compareAndSet(false, true)) main.post {
                             signalQueued.set(false)
                             backgroundChanged()
                         }
@@ -225,7 +225,7 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
     // composed wallpaper has finished fading in. Recover from a missed commit
     // and refresh after the transition, unless fresh input has already arrived.
     private val settleWallpaper = Runnable {
-        if (!SystemUiWake.ready || !captureEnabled() || clients.isEmpty()) return@Runnable
+        if (!captureEnabled() || clients.isEmpty()) return@Runnable
         if (committed != null) cancelFrameCommit()
         val view = clients.keys.firstOrNull(::visible) ?: return@Runnable
         if (frame != null && SystemClock.uptimeMillis() - lastValidCapture < MIN_CAPTURE_INTERVAL_MS) return@Runnable
@@ -239,7 +239,7 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
         val reference = WeakReference(view)
         main.post {
             wakeQueued = false
-            if (!SystemUiWake.ready || !captureEnabled() || clients.isEmpty()) return@post
+            if (!captureEnabled() || clients.isEmpty()) return@post
             val current = reference.get()?.takeIf { clients.containsKey(it) && it.isAttachedToWindow && SystemUiGlass.modeFor(it) == mode }
                 ?: clients.keys.firstOrNull { it.isAttachedToWindow && SystemUiGlass.modeFor(it) == mode } ?: return@post
             bindProducer(current)
@@ -284,7 +284,7 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
             val first = clients.isEmpty()
             bindProducer(view)
             clients[view] = true
-            if (keyguardInput && first && SystemUiWake.ready) screenOn(view)
+            if (keyguardInput && first) screenOn(view)
             else backgroundChanged()
         }
         val current = frame?.takeIf { it.display == view.display?.displayId && it.rotation == view.display?.rotation }
@@ -308,13 +308,12 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
         return false
     }
     fun backgroundChanged() {
-        if (clients.isEmpty() || !SystemUiWake.ready) return
+        if (clients.isEmpty()) return
         headsUp?.signal(SystemClock.uptimeMillis())
         request()
     }
 
     private fun request() {
-        if (!SystemUiWake.ready) return
         if (!captureEnabled()) return
         if (keyguardInput && waitingForFrameCommit()) return
         if (busy) { dirty = true; return }
@@ -334,7 +333,6 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
             pending = false
             try {
             if (!captureEnabled()) return@captureFrame
-            if (!SystemUiWake.ready) return@captureFrame
             if (keyguardInput && waitingForFrameCommit()) return@captureFrame
             val active = clients.keys.toList().filter(::visible)
             val view = active.firstOrNull() ?: run {
@@ -368,7 +366,7 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
                 main.post {
                     busy = false
                     try {
-                    val current = epoch == generation && SystemUiWake.ready && captureEnabled() &&
+                    val current = epoch == generation && captureEnabled() &&
                         (popup == null || display.rotation == rotation)
                     val image = result.getOrNull()
                     if (!current) image?.recycle()
@@ -501,7 +499,7 @@ internal class SystemUiScene(val mode: SystemUiScope.Mode) {
 
         private fun captureExclusions(windows: List<String>, keyguard: Boolean): Array<String> =
             (windows + SystemUiScope.ISLAND_CAPTURE_EXCLUSION +
-                if (keyguard) SystemUiWake.fadeLayerNames else emptyList()).distinct().toTypedArray()
+                if (keyguard) listOf("ScreenFadeAnim", "screenFade-container") else emptyList()).distinct().toTypedArray()
 
         fun verifyKeyguardExclusions(): Int {
             val windows = listOf("NotificationShade")

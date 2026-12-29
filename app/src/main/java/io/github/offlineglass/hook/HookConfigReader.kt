@@ -9,8 +9,6 @@ import io.github.offlineglass.config.GlassMaterialMode
 import io.github.offlineglass.config.materialDefaultsFor
 import io.github.offlineglass.config.withStoredSystemUiSettings
 import io.github.offlineglass.config.SystemNavigationMode
-import io.github.offlineglass.config.DESKTOP_WIDGET_SETTINGS_PACKAGE
-import io.github.offlineglass.config.withDesktopWidgetAppearance
 import io.github.offlineglass.config.assistantDesktopScalePercent
 import io.github.offlineglass.config.assistantBackdropBlurPercent
 import io.github.offlineglass.config.assistantWidgetTintPercent
@@ -179,7 +177,7 @@ object HookConfigReader {
         runCatching {
             app.sendOrderedBroadcast(android.content.Intent(ConfigContract.ACTION_CONFIG_REQUEST)
                 .setComponent(android.content.ComponentName(MODULE_PACKAGE,
-                    "$MODULE_PACKAGE.config.ConfigRequestReceiver"))
+                    "io.github.offlineglass.config.ConfigRequestReceiver"))
                 .addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND or
                     android.content.Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 .putExtra(ConfigContract.EXTRA_REQUEST_PACKAGE, packageName), null,
@@ -347,16 +345,7 @@ object HookConfigReader {
             darkBarHighlightStrength = global.darkBarHighlightStrength,
             highlightTransparency = global.highlightTransparency,
         ).normalized(canonicalPackage)
-        val value = if (canonicalPackage == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE) {
-            val desktop = DESKTOP_WIDGET_SETTINGS_PACKAGE
-            val defaults = global.materialDefaultsFor(desktop)
-            val home = if (p.getBoolean("appcfg_${desktop}_override", false)) {
-                readConfig(p, "appcfg_${desktop}_", defaults)
-            } else defaults
-            scoped.copy(assistantBackdropBlurPercent = p.assistantBackdropBlurPercent(),
-                assistantDesktopScalePercent = p.assistantDesktopScalePercent(), assistantWidgetTintPercent = p.assistantWidgetTintPercent())
-                .withDesktopWidgetAppearance(home.normalized(desktop))
-        } else scoped
+        val value = scoped
         if (commitStartup) {
             val accepted = acceptPushedConfig(packageName, value, revision = revision)
             startupPreferenceStatus = "accepted=$accepted revision=$revision enabled=${value.enabled} " +

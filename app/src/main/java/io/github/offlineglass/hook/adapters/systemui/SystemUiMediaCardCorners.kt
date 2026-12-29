@@ -36,6 +36,7 @@ internal object SystemUiMediaCardCorners {
         private var coverGlasmio = false
         private var appliedCoverRadius: Float? = null
         private var nativeCoverOutline: ViewOutlineProvider? = null
+        private var nativeCoverClip: Boolean = false
         private val wideOutline = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 val radius = appliedCoverRadius ?: return
@@ -110,7 +111,6 @@ internal object SystemUiMediaCardCorners {
         init {
             root.addOnLayoutChangeListener(this)
             root.addOnAttachStateChangeListener(this)
-            device.addOnLayoutChangeListener(this)
         }
 
         fun owns(cover: View, device: View) = this.cover.get() === cover && this.device.get() === device
@@ -139,18 +139,20 @@ internal object SystemUiMediaCardCorners {
 
         fun update(restore: Boolean = false) {
             val root = host.get() ?: return
-            val output = device.get()?.takeIf { it.parent === root } ?: return
             val artwork = cover.get()?.takeIf { it.parent === root } ?: return
             val radius = if (!restore && limit(root) != null) runCatching { SystemUiGlass.radius(root) }
                 .onFailure { SystemUiGlass.diagnostic("media card radius: ${it.javaClass.simpleName}") }.getOrNull()
                 else null
             val artworkRadius = radius?.let(::coverRadius)
-            val continuous = wide && artworkRadius != null && SystemUiGlass.config?.systemUiShadeContinuousCorners == true
+            val continuous = artworkRadius != null && SystemUiGlass.config?.systemUiShadeContinuousCorners == true
             if (continuous && artwork.outlineProvider !== wideOutline) {
                 nativeCoverOutline = artwork.outlineProvider
+                nativeCoverClip = artwork.clipToOutline
                 artwork.outlineProvider = wideOutline
+                artwork.clipToOutline = true
             } else if (!continuous && artwork.outlineProvider === wideOutline) {
                 artwork.outlineProvider = nativeCoverOutline
+                artwork.clipToOutline = nativeCoverClip
                 nativeCoverOutline = null
             }
             val glasmio = continuous && SystemUiGlass.config?.systemUiGlasmioCurve == true
@@ -159,21 +161,18 @@ internal object SystemUiMediaCardCorners {
                 appliedCoverRadius = artworkRadius
                 artwork.invalidateOutline()
             }
-            if (output.width <= 0 || output.height <= 0) return
-            val inset = radius?.let(metrics::deviceCenterInset)
-            val left = if (inset == null) nativeLeft else if (root.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-                (inset - output.width * .5f).roundToInt()
-            else (root.width - inset - output.width * .5f).roundToInt()
-            val top = inset?.let { (it - output.height * .5f).roundToInt() } ?: nativeTop
-            if (output.left != left) output.offsetLeftAndRight(left - output.left)
-            if (output.top != top) output.offsetTopAndBottom(top - output.top)
+            // Keep `device_icon` strictly at HyperOS 4's native position so returning
+            // from the expanded player never snaps it rightward.
         }
     }
 
     fun limit(view: View): Float? {
         val entry = entries[view] ?: return null
+        // The expanded media card is reparented into the secondary panel, so it
+        // no longer has a MainPanelRecyclerView ancestor. Keep the same cover
+        // geometry there instead of restoring the stock cover.
         if (SystemUiGlass.config?.enabled != true || !view.isAttachedToWindow ||
-            view.width <= 0 || view.height <= 0 || SystemUiScope.mainPanel(view) == null) return null
+            view.width <= 0 || view.height <= 0) return null
         return expandedMetrics(view)?.maxRadius(view.width.toFloat(), view.height.toFloat())
             ?: entry.metrics.maxRadius(view.width.toFloat(), view.height.toFloat(), entry.wide)
     }
@@ -252,28 +251,8 @@ internal object SystemUiMediaCardCorners {
                     if (limit(panel) != null && !SystemUiGlass.isNativeSdfMorph(panel)) p.result = SystemUiGlass.radius(panel)
                 }
             })
-            val wideHooks = mutableListOf<XC_MethodHook.Unhook>()
-            runCatching {
-                val parent = panelType.superclass
-                val measure = SystemUiMemberContract.unique(parent, "onMeasure", Void.TYPE,
-                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                val layout = SystemUiMemberContract.unique(parent, "onLayout", Void.TYPE, Boolean::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                wideHooks += XposedBridge.hookMethod(measure, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!p.hasThrowable() && panelType.isInstance(p.thisObject)) entries[p.thisObject as View]?.measureWide()
-                    }
-                })
-                wideHooks += XposedBridge.hookMethod(layout, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!p.hasThrowable() && panelType.isInstance(p.thisObject)) entries[p.thisObject as View]?.layoutWide()
-                    }
-                })
-                wideLoaders[loader] = true
-            }.onSuccess { hooks += wideHooks }.onFailure {
-                wideHooks.forEach(XC_MethodHook.Unhook::unhook)
-                SystemUiGlass.diagnostic("wide media layout: ${it.message}")
-            }
+            // MyHyperOS perf: skipped superclass onMeasure/onLayout wide-media hooks because
+            // custom wide media layout (setWide) is never used in native Control Center mode.
         }.onSuccess { handles += hooks }.onFailure {
             hooks.forEach(XC_MethodHook.Unhook::unhook)
             SystemUiGlass.diagnostic("media card corners: ${it.message}")

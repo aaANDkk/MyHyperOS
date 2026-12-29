@@ -24,11 +24,23 @@ internal object SystemUiIslandShape {
     private val main = Handler(Looper.getMainLooper())
     private val plugins = mutableMapOf<ClassLoader, PluginBinding?>()
     private val backgrounds = WeakHashMap<View, Background>()
+    @Volatile private var singleBackground: java.lang.ref.WeakReference<View>? = null
+    @Volatile private var multipleBackgrounds = false
     private val clippedDraws = IdentityHashMap<XC_MethodHook.MethodHookParam, Int>()
     private var childClipMethod: java.lang.reflect.Method? = null
     private var childClipHook: XC_MethodHook.Unhook? = null
     private var continuous = false
     private var alwaysStroke = false
+
+    private fun trackBackground(view: View): Background = backgrounds.getOrPut(view) {
+        val current = singleBackground?.get()
+        if (current == null || current === view) {
+            singleBackground = java.lang.ref.WeakReference(view)
+        } else {
+            multipleBackgrounds = true
+        }
+        Background()
+    }
 
     fun configure(continuous: Boolean, alwaysStroke: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -87,8 +99,11 @@ internal object SystemUiIslandShape {
         childClipHook = runCatching {
             XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!continuous || Looper.myLooper() != Looper.getMainLooper()) return
-                    val layer = p.thisObject as? View ?: return
+                    if (!continuous) return
+                    val owner = p.thisObject
+                    if (!multipleBackgrounds && owner !== singleBackground?.get()) return
+                    if (Looper.myLooper() != Looper.getMainLooper()) return
+                    val layer = owner as? View ?: return
                     val surface = backgrounds[layer] ?: return
                     val child = p.args[1] as? View ?: return
                     val binding = plugins[layer.javaClass.classLoader] ?: return
@@ -156,6 +171,8 @@ internal object SystemUiIslandShape {
             backgrounds.remove(it)
             it.invalidate()
         }
+        singleBackground = backgrounds.keys.firstOrNull()?.let { java.lang.ref.WeakReference(it) }
+        multipleBackgrounds = backgrounds.size > 1
     }
 
     private class PluginBinding(loader: ClassLoader, context: Context) {
@@ -238,7 +255,7 @@ internal object SystemUiIslandShape {
                     val highlight = (p.args[1] as? String)?.takeIf { it.isNotBlank() }
                     val color = highlight?.let { runCatching { Color.parseColor(it) }.getOrNull() }
                     val themed = color?.let { (it and 0x00ffffff) or ((Color.alpha(it) / 5) shl 24) }
-                    val surface = backgrounds.getOrPut(layer) { Background() }
+                    val surface = trackBackground(layer)
                     if (surface.highlightStroke != themed) {
                         surface.highlightStroke = themed
                         if (continuous || alwaysStroke) layer.invalidate()
@@ -248,10 +265,7 @@ internal object SystemUiIslandShape {
             handles += XposedBridge.hookMethod(setState, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (Looper.myLooper() == Looper.getMainLooper() && !p.hasThrowable()) {
-                        (p.thisObject as? View)?.let { owner ->
-                            if (ownsCollapsedSurface(owner)) SystemUiIslandAudio.presentationChanged()
-                            invalidateShape(owner)
-                        }
+                        (p.thisObject as? View)?.let(::invalidateShape)
                     }
                 }
             })
@@ -261,7 +275,6 @@ internal object SystemUiIslandShape {
                     val animation = p.thisObject ?: return
                     val active = p.args[0] as? Boolean ?: return
                     if (animationStates.put(animation, active) == active) return
-                    SystemUiIslandAudio.presentationChanged()
                     if (!continuous && !alwaysStroke) return
                     backgrounds.keys.toList().forEach { layer ->
                         val owner = (layer as? FrameLayout)?.getChildAt(0) ?: return@forEach
@@ -274,7 +287,7 @@ internal object SystemUiIslandShape {
                     if (Looper.myLooper() != Looper.getMainLooper()) return
                     val view = p.thisObject as? View ?: return
                     if (view.id != rootId) return
-                    val state = backgrounds.getOrPut(view) { Background() }
+                    val state = trackBackground(view)
                     if (!continuous && !alwaysStroke) return
                     val canvas = p.args[0] as? Canvas ?: return
                     runCatching {

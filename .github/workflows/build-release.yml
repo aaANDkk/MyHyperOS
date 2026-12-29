@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: false
         default: ""
 
@@ -34,42 +34,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Prepare Android SDK & NDK
+      - name: Prepare Android SDK
         shell: bash
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
 
-          # Find an installed NDK with aarch64-linux-android35-clang++, or install NDK 28
-          NDK_PATH=""
-          if [ -d "$SDK_ROOT/ndk" ]; then
-            for cand in $(ls -1 "$SDK_ROOT/ndk" | sort -Vr); do
-              if [ -x "$SDK_ROOT/ndk/$cand/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++" ]; then
-                NDK_PATH="$SDK_ROOT/ndk/$cand"
-                break
-              fi
-            done
-          fi
-          if [ -z "$NDK_PATH" ]; then
-            "$SDKMANAGER" --install "ndk;28.2.13676358"
-            NDK_PATH="$SDK_ROOT/ndk/28.2.13676358"
-          fi
-          echo "Using NDK: $NDK_PATH"
-          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
-
       - name: Decode optional release keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
-          echo "KEYSTORE_FILE=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "KEYSTORE_FILE=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Grant gradlew execute permission
         run: chmod +x gradlew
@@ -118,10 +101,83 @@ jobs:
           body: |
             ## MyHyperOS ${{ steps.apk.outputs.tag }}
 
-            基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (`v3.0.2`, GPL-3.0) 精简提取的纯 **Glasmio 连续曲率圆角** LSPosed 模块：
+            基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            - 仅保留 **系统界面** (`com.android.systemui`)、**系统桌面** (`com.miui.home`)、**智能助理** (`com.miui.personalassistant`) 与 **手机管家** (`com.miui.securitycenter`) 圆角开关与调节
-            - 完整保留小米 HyperOS 系统原生材质，移除所有第三方应用适配、液态玻璃折射与自定义模糊
-            - 保留原作者 **bigdictator** 信息与全部上游开源项目致谢
+            ### v1.7.2 更新内容
+            - **修复控制中心音乐大卡退回正方形归位瞬间的液态玻璃跳变**：`media_player` 在退回交接（`alpha = 0` 与 `dispatchAttachedToWindow` 重新挂载）期间提前保持/同步 `PATH_MODE` 路径玻璃层，消除归位瞬间 `mode=1 → mode=3` 的 1 帧闪烁跳变
+            - 包含 `v1.7.0`–`v1.7.1` 全部修复（移除误偏色 `buildNativeMiPalette` 回归原生取色、修复暂停/播放淡入突变颜色、平板横屏锁屏底角双重硬件裁剪保障）。
+
+            ### v1.7.1 更新内容
+            - **平板横屏锁屏底角双重硬件裁剪保障**：在 `onDraw()` 实时按可见高度 `effH` 执行 `canvas.clipPath(glasmioPath)` 的基础上，叠加 `Outline.setRoundRect(0, 0, effW, effH, r * 0.92f)`（`alpha = 0f`）硬件级圆角兜底，既精确贴合 Glasmio G2 曲线，又彻底杜绝任何场景露出 90° 直角
+            - 包含 `v1.7.0` 全部修复（移除误偏色 `buildNativeMiPalette` 回归原生取色、修复暂停/播放淡入突变颜色）。
+
+            ### v1.7.0 更新内容
+            - **修复关闭「优化取色」时媒体通知偏蓝问题**：移除误传参的 `buildNativeMiPalette`，关闭优化取色时严格回归 XiaomiHelper 原版 `MiPalette.getMainColorHCT` 链路，与超级岛色相一致
+            - **修复暂停加深、播放突变颜色的淡入 Bug**：引入 `introCompleted` 标记并在暂停/恢复时严格对齐 `startTime` 与 `pauseDuration`，暂停与播放之间零色差、零跳变
+            - **修复平板横屏锁屏底角 90° 直角**：在 `onDraw()` 中实时对齐 `canvas.getClipBounds()` 与 `mediaBg` 轮廓的真实可见底边高度 `effH`，并直接约束锚定至 `mediaBg`，确保平板横屏锁屏可见底边像素级贴合 Glasmio G2 圆角
+
+            ### v1.6.9 更新内容
+            - **彻底修复手机/平板锁屏与通知栏媒体氛围光效底角 90° 直角外溢**：
+              - Android `Outline.canClip()` 对 `Outline.setPath()`（`MODE_PATH`）恒返回 `false`，导致 `clipToOutline = true` 静默失效露出 90° 直角；现改为在 `onDraw()` 中直接用硬件加速 `canvas.clipPath(glasmioPath)` 裁剪（按尺寸与圆角缓存，零每帧分配），并优先同步 `SystemUiGlass.radius(mediaBg)`，手机与平板锁屏/通知栏像素级贴合 Glasmio G2 连续圆角
+            - 包含 `v1.6.8` 全部修复（根治切歌/锁屏解锁后超级岛首次展开必丢模糊、对齐原生/优化取色 3 色盘）。
+
+            ### v1.6.8 更新内容
+            - **彻底根治切歌 / 锁屏解锁后超级岛首次展开必丢模糊（全透明）的顽疾**：
+              - 切歌或锁屏解锁时系统在超级岛折叠态（`!isShown`）下调用 `updateBackgroundBg -> setMiViewBlurMode(1)`，旧逻辑未清理旧路径玻璃层且在折叠态把 `glasmioOutline`（`Path` 轮廓）盖到了 `mode=1` 视图上，导致首次展开必定被 HWUI 丢弃整层模糊；现已在 `setMode(1)` 时立刻销毁折叠态残留路径层并还原原生轮廓，同时严格约束仅在视图可见且 `mode==0` 时应用 `glasmioOutline` 并始终挂好 `preDrawListener`
+            - **对齐媒体通知与超级岛的原生 / 优化取色链路**：
+              - 关闭「优化取色」时，媒体通知改用与系统超级岛一致的 `MiPalette.getMainColorHCT` + `MiPalette.getPaletteColor` 原生 3 色盘
+              - 开启「优化取色」时，媒体通知与原生超级岛 `MusicBgView` 同步使用同一套 48×48 HSV 12 色相桶主色与 3 色盘
+
+            ### v1.6.7 更新内容
+            - **全面修复 4 项实测 Bug**：
+              1. **修复媒体通知氛围光效不生效与优化取色失败**：Android 15/16 专辑封面为 `Bitmap.Config.HARDWARE` 硬件位图，此前直接绘制到软件 Canvas 抛出异常导致取色线程静默中断；现安全拷贝为软件位图后批量 `getPixels()` 取色，同时通知卡片叠加层改用 `MATCH_PARENT` + `mediaBg` 尺寸同步监听与 `darkSurface()` 联动，AGSL 着色器彻底展开为纯标量 Uniform（零数组/零循环/零 `sin()`/零 `pow()`）
+              2. **根治音乐超级岛下拉小窗底部发黑**：超级岛保留 HyperOS 4 原生 `MusicBgView`（已完美匹配 Glasmio 圆角且原生支持彩色拉伸），不再暴力移除原视图；「优化取色」直接注入 `MusicBgView.setGradientColor()` 独立生效，零额外 GPU 开销
+              3. **根治超级岛展开偶发丢模糊**：修复 `SystemUiIslandExpanded` 与 `SystemUiNativePathGlass` 竞态——收起销毁路径玻璃时立刻还原原生圆角矩形轮廓，`setMiViewBlurMode(1)` / `setMiGlass` / `updateExpandViewBlur` 到达时实时联动同步，不再残留非矩形 `Path` 轮廓导致 HWUI 丢弃模糊
+
+            ### v1.6.6 更新内容
+            - **彻底修复氛围光效不显示的致死根因**：
+              - 经核验 HyperOS 4 `SystemUI.apk`，`MediaData.isPlaying` 为装箱类型 `java.lang.Boolean` 而非基本类型 `boolean`；此前误用 `Field.getBoolean()` 抛出异常被吞导致 `playing` 恒为 `false`、光效透明度永久冻结在 `0.8%` 隐形状态，现改为 `.get() == true`（`enableFullAod` 同步修复）
+              - 暂停状态下淡入系数不再可能冻死在 0% 透明
+              - 支持免重启系统界面实时热开关：冷启动仅轻量记录活跃媒体控制器弱引用（关闭时零 View、零线程、零 GPU 渲染），打开开关当场生效、关闭当场还原
+
+            ### v1.6.5 更新内容
+            - **精简氛围光效与取色入口为两个独立开关**：
+              - **氛围光效**：对媒体通知与超级岛同步生效，严格匹配 Glasmio G2 连续圆角（关闭时零 Hook 开销）
+              - **优化取色**：独立常驻开关，对媒体通知与超级岛同步生效（48×48 HSV 12 色相桶专辑主色提取，关闭时回退系统取色）
+            - 包含 `v1.6.3`–`v1.6.4` 全部修复与性能优化（开关持久化修复、Shader CPU 预计算、30 FPS 稳态节流、单次 `getPixels` 零堆分配取色、超级岛圆角/ID 保留修复）。
+
+            ### v1.6.4 更新内容
+            - **修复氛围光效开关自动回弹且不生效的严重 Bug**：`SystemUiStoredSettings.kt` 遗漏读取 `systemui_media_ambient_light` / `systemui_island_ambient_light` / `systemui_ambient_light_color_opt` 三个配置键，导致界面读取和系统界面冷启动始终回退为关闭状态，现已彻底补齐。
+
+            ### v1.6.3 更新内容
+            - **氛围光效 GPU / 功耗深度极限优化（视觉 100% 一致，GPU 算力开销降低 ~90%）**：
+              - **CPU 预计算提升**：将原本每像素重复执行的 9 次 `noise()`（36 次 `sin()`）、3 次 `rgb2hsv/hsv2rgb` 与亮/暗色系数全部提到 CPU 每帧算 1 次，并用 `sqrt` 乘法等价替代片元内全部 18 次 `pow()`
+              - **自适应帧率节流**：柔和稳态流动自动节流至 **30 FPS（33 ms）**（释放 LTPO 降频），仅在切歌变色（600 ms）/ 缩放（234 ms）期间切至 60 FPS；暂停或隐藏/离屏时零 Uniform 上传、零回调残留
+              - **零堆分配批量取色**：48×48 HSV 12 色相桶取色改用单次 `bitmap.getPixels()` + 复用缓冲位图与数组（从 2,304 次 JNI 调用降至 1 次）
+            - **修复 2 处氛围光效细节 Bug**：
+              - 修复同应用切歌仅更新封面时 `artworkUpdated` 未强制刷新取色的问题
+              - 修复超级岛氛围光效 `island_radius` 跨包查找（兼容 `miui.systemui.plugin`）及兜底轮廓引用已移除 View 的问题，并置 `outline.alpha = 0f` 避免叠影
+
+            ### v1.6.2 更新内容
+            - **移植 XiaomiHelper 氛围光效与优化取色（严格匹配 Glasmio G2 连续圆角 + 深度性能优化）**：
+              - 新增「应用 → 系统界面 → 氛围光效与取色」卡片：**媒体通知氛围光效**、**超级岛氛围光效** 与 **优化取色（同时用于媒体通知与超级岛）**
+              - 修复第三方模块氛围光效与 Glasmio G2 连续圆角不匹配导致底部左右角外溢的问题：光效遮罩直接绑定本模块的 `GlasmioAmbientOutline`，实时跟随 `systemUiNotificationCornerPercent` 与 `systemUiGlasmioCurve`
+              - 相比上游进一步性能优化：
+                - 懒加载：两个开关均关闭时不挂钩媒体控制器、不创建后台线程，零额外开销
+                - 缓存 `dimen` ID 与轮廓 `Path`（零重复 `getIdentifier`、零每帧 `Path` 分配）
+                - 新增可见性门禁：锁屏/通知栏收起、视图不可见或窗口隐藏时自动停止 `invalidateSelf()` 渲染循环，息屏与后台零 GPU/CPU 空转
+              - 优化取色采用 `HowieHChen/XiaomiHelper` 的 48×48 HSV 12 色相桶主色提取算法（`WeakHashMap<Icon, Int>` 缓存）
+            - **更新拟物风（无界）系统设置图标**（50 枚 200×200 无损 WebP 素材同步更新）
+
+            ### LSPosed 作用域提示
+            - 系统设置图标美化与 Google 入口需在 LSPosed 中勾选 **设置（`com.android.settings`）**（已写入推荐作用域列表）
+
+            ### 上游致谢
+            - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
+            - [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier)（原作者 **AritxOnly**，GPL-3.0）
+            - [HowieHChen/XiaomiHelper](https://github.com/HowieHChen/XiaomiHelper)（原作者 **HowieHChen**，GPL-3.0，媒体通知/超级岛氛围光效与优化取色算法）
+            - [ReChronoRain/HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（AGPL-3.0，系统设置 Google 入口与设备形态识别参考）
+            - [1812z/APPLock-R](https://github.com/1812z/APPLock-R) & Mufanc / AppLock
+            - [PersonalizeHyperTheme](https://github.com/tangjin2580/PersonalizeHyperTheme) / HyperOS 主题破解（GPL-3.0）
           files: ${{ steps.apk.outputs.apk_path }}
           make_latest: true
