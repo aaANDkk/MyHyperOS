@@ -65,6 +65,9 @@ internal object SurfaceSafeScene {
             for (i in 0 until view.childCount) seed(view.getChildAt(i), depth + 1)
     }
 
+    private data class CachedPath(val revision: Long, val at: Long, val path: Set<View>?)
+    private val pathCache = WeakHashMap<View, CachedPath>()
+
     fun paths(owner: View): Set<View>? = synchronized(surfaces) {
         val root = owner.rootView
         if (roots.put(root, Unit) == null) {
@@ -72,6 +75,11 @@ internal object SurfaceSafeScene {
             seed(root, 0)
         }
         if (!observing) return@synchronized setOf(root)
+        val rev = changes.get()
+        val now = android.os.SystemClock.uptimeMillis()
+        pathCache[root]?.let { cached ->
+            if (cached.revision == rev && now - cached.at < 250L) return@synchronized cached.path
+        }
         var branch: MutableSet<View>? = null
         for (surface in surfaces.keys) {
             if (!surface.isAttachedToWindow || surface.rootView !== root) continue
@@ -79,6 +87,7 @@ internal object SurfaceSafeScene {
             var v: View? = surface
             while (v != null && path.add(v)) v = v.parent as? View
         }
+        pathCache[root] = CachedPath(rev, now, branch)
         branch
     }
 

@@ -190,7 +190,8 @@ internal object DouyinDetailCommentGlass {
         override val managesNativeTabVisibility = true
         override val hasPerFrameScene = true
         override val continuousFramePump = true
-        override val requestedFrameRateMax = 120f
+        override val continuousFramePumpIntervalMs = 33L
+        override val requestedFrameRateMax = 60f
         override val skipBackdropStableDelay = true
         override val forceCompositorFrames = true
         // Replay the selected native page branches as GPU scene input.

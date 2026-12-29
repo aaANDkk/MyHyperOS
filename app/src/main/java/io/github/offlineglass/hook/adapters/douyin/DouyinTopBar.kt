@@ -171,6 +171,19 @@ internal object DouyinTopBar {
         private var lastMeasuredTitles: List<String?>? = null
         private var lastMeasuredDensity = 0f
         private var lastMeasuredScaledDensity = 0f
+        private var cachedDetailTexAt = 0L
+        private var cachedDetailTexRef = WeakReference<android.view.TextureView>(null)
+        internal fun sharedDetailTexture(): android.view.TextureView? {
+            val now = SystemClock.uptimeMillis()
+            if (now - cachedDetailTexAt < 150L) {
+                val cached = cachedDetailTexRef.get()
+                if (cached == null || (cached.isAttachedToWindow && cached.isShown && cached.isAvailable)) return cached
+            }
+            val next = hosts.firstOrNull()?.let(DouyinPlayerTextureHooks::detailTexture)
+            cachedDetailTexAt = now
+            cachedDetailTexRef = WeakReference(next)
+            return next
+        }
         private val rowRect = Rect()
         private val contentPos = IntArray(2)
         private val rowPos = IntArray(2)
@@ -209,6 +222,13 @@ internal object DouyinTopBar {
         }
 
         private fun update() {
+            if (!row.isShown || row.width <= 0 || row.height <= 0) {
+                if (active || overlay.visibility == View.VISIBLE) {
+                    active = false; bindingReady = false
+                    overlay.visibility = View.INVISIBLE; closeMenu()
+                }
+                return
+            }
             val now = SystemClock.uptimeMillis()
             val config = cachedConfig?.takeIf { now - lastConfigReadAt < 250L }
                 ?: HookConfigReader.read(row.context, row.context.packageName).also {
@@ -652,11 +672,11 @@ internal object DouyinTopBar {
             override fun outerBackdropNeedsRecord(backdrop: Bitmap?, width: Int, height: Int, hasDisplayList: Boolean): Boolean =
                 !hasDisplayList || videoEpoch != (videoBackdrop()?.epoch ?: -1) ||
                     live != session.hosts.getOrNull(role)?.liveBackdropActiveForAdapter ||
-                    texture.get() !== session.hosts.firstOrNull()?.let(DouyinPlayerTextureHooks::detailTexture)
+                    texture.get() !== session.sharedDetailTexture()
             override fun onOuterBackdropRecorded(backdrop: Bitmap?, width: Int, height: Int) {
                 live = session.hosts.getOrNull(role)?.liveBackdropActiveForAdapter == true
                 videoEpoch = videoBackdrop()?.epoch ?: -1
-                texture = WeakReference(session.hosts.firstOrNull()?.let(DouyinPlayerTextureHooks::detailTexture))
+                texture = WeakReference(session.sharedDetailTexture())
             }
         }
 
@@ -681,6 +701,7 @@ internal object DouyinTopBar {
             override val managesNativeTabVisibility = true
             override val hasPerFrameScene = true
             override val continuousFramePump = true
+            override val continuousFramePumpIntervalMs = 33L
             override val requestedFrameRateMax = 60f
             override val skipBackdropStableDelay = true
             override val forceCompositorFrames = true

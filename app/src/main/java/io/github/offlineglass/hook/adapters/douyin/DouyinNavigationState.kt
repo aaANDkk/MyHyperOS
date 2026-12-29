@@ -42,6 +42,9 @@ internal class DouyinNavigationState(context: Context) : AppNavigationState {
     private var outerRecordedSamplingBlocked = false
     private var chromeRoot = java.lang.ref.WeakReference<View>(null)
     override val blocksBackdropSampling: Boolean get() = pageController.shopPageActive
+    // Only pump video backdrop frames on Home (0) and Friends (1) feed tabs; Messages (3) / Me (4) / Shop stay 0Hz idle!
+    override fun needsContinuousHomeFrames(selectedIndex: Int): Boolean =
+        (selectedIndex == 0 || selectedIndex == 1) && !blocksBackdropSampling && !pageController.grouponPageActive
     override fun pauseBackdropWork(host: View): Boolean =
         (!host.isShown || host.alpha <= 0.001f) &&
             (commentSheetVisible(host.rootView) || pageController.profilePageActive() ||

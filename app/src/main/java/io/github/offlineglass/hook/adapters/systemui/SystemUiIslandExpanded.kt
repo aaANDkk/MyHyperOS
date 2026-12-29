@@ -33,13 +33,14 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
         var nativeClip: Boolean = false
         var attached = false
         var preDrawAttached = false
+        var attachedObserver: ViewTreeObserver? = null
         var active = false
         var glasmio = true
         val probe = Outline()
         val layoutListener = View.OnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
             if (!active) return@OnLayoutChangeListener
             if (r - l != or - ol || b - t != ob - ot ||
-                (SystemUiNativePathGlass.hasToken(v) && !SystemUiNativePathGlass.hasLayer(v))
+                (SystemUiNativePathGlass.hasToken(v) && !SystemUiNativePathGlass.isInjected(v))
             ) {
                 applyGeometry(v, this)
             }
@@ -52,9 +53,20 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
             }
             if (view.width > 0 && view.height > 0 && view.isShown) {
                 applyGeometry(view, this)
-                if (!SystemUiNativePathGlass.hasToken(view) ||
-                    (SystemUiNativePathGlass.hasReadyLayer(view) && !SystemUiNativePathGlass.isRectangularNativeBlur(view))
-                ) {
+                if (SystemUiNativePathGlass.hasToken(view)) {
+                    if (SystemUiNativePathGlass.isInjected(view) &&
+                        !SystemUiNativePathGlass.isRectangularNativeBlur(view) &&
+                        view.alpha > 0.01f
+                    ) {
+                        detachPreDraw(view)
+                    } else if (SystemUiNativePathGlass.hasReadyLayer(view) &&
+                        !SystemUiNativePathGlass.isInjected(view) &&
+                        view.alpha > 0.01f
+                    ) {
+                        // Host RenderNode skipped beginRecording while alpha was 0; force re-record now.
+                        SystemUiNativePathGlass.forceHostRerecord(view)
+                    }
+                } else {
                     detachPreDraw(view)
                 }
             }
@@ -84,18 +96,25 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
         }
 
         fun attachPreDraw(view: View) {
-            if (preDrawAttached || !view.isAttachedToWindow) return
+            if (!view.isAttachedToWindow) return
+            val observer = view.viewTreeObserver
+            if (preDrawAttached && attachedObserver === observer && observer.isAlive) return
+            detachPreDraw(view)
             targetView = view
-            view.viewTreeObserver.addOnPreDrawListener(preDrawListener)
+            observer.addOnPreDrawListener(preDrawListener)
+            attachedObserver = observer
             preDrawAttached = true
         }
 
         fun detachPreDraw(view: View) {
             if (!preDrawAttached) return
             runCatching {
-                val observer = view.viewTreeObserver
-                if (observer.isAlive) observer.removeOnPreDrawListener(preDrawListener)
+                val prev = attachedObserver
+                if (prev != null && prev.isAlive) prev.removeOnPreDrawListener(preDrawListener)
+                val current = view.viewTreeObserver
+                if (current !== prev && current.isAlive) current.removeOnPreDrawListener(preDrawListener)
             }
+            attachedObserver = null
             preDrawAttached = false
         }
 
@@ -176,11 +195,11 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 })
             }
 
-            // Hook DynamicIslandExpandedView lifecycle methods (dedicated plugin class — zero global View cost)
+            // Hook DynamicIslandExpandedView lifecycle methods (REAL package: miui.systemui.dynamicisland.view)
             // so rapid two-island switches that toggle visibility or swap fakeExpandedView -> expandedView
-            // always re-arm PATH_MODE + display list recording without turning transparent.
+            // always re-arm PATH_MODE + host RenderNode display list recording without turning transparent.
             runCatching {
-                val expandedCls = loader.loadClass("miui.systemui.dynamicisland.window.content.DynamicIslandExpandedView")
+                val expandedCls = loader.loadClass("miui.systemui.dynamicisland.view.DynamicIslandExpandedView")
                 val rearmHook = object : XC_MethodHook() {
                     override fun afterHookedMethod(p: MethodHookParam) {
                         if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
@@ -208,6 +227,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                             if (!surface.active) return
                             if (p.args[1] == View.VISIBLE || view.isShown) {
                                 SystemUiNativePathGlass.markDirty(view)
+                                SystemUiNativePathGlass.forceHostRerecord(view)
                                 surface.attachPreDraw(view)
                                 view.invalidate()
                             }
@@ -224,6 +244,53 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                         handles += XposedBridge.hookMethod(m, rearmHook)
                     }
                 }
+            }
+
+            // Re-verify all active expanded island views when state changes or animation ends/cancels
+            // (expandedChangedAnimation$3/$4 overwrite outlineProvider and rapid switches can finish
+            // animating after visibility settled).
+            runCatching {
+                val stateType = loader.loadClass("miui.systemui.dynamicisland.event.DynamicIslandState")
+                val setState = SystemUiMemberContract.unique(base, "setState", Void.TYPE, stateType)
+                handles += XposedBridge.hookMethod(setState, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
+                        val view = runCatching { expanded.invoke(p.thisObject) as? View }.getOrNull() ?: return
+                        val surface = surfaces[view] ?: return
+                        if (!surface.active) return
+                        SystemUiNativePathGlass.markDirty(view)
+                        surface.attachPreDraw(view)
+                        if (view.isShown && view.width > 0 && view.height > 0) {
+                            SystemUiNativePathGlass.forceHostRerecord(view)
+                        }
+                    }
+                })
+            }
+            runCatching {
+                val delegateCls = loader.loadClass("miui.systemui.dynamicisland.anim.DynamicIslandAnimationDelegate")
+                val setAnimating = SystemUiMemberContract.unique(
+                    delegateCls,
+                    "setAnimating",
+                    Void.TYPE,
+                    Boolean::class.javaPrimitiveType!!,
+                )
+                handles += XposedBridge.hookMethod(setAnimating, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
+                        if (p.args[0] != false) return
+                        surfaces.forEach { (view, surface) ->
+                            if (surface.active && view.isAttachedToWindow && view.isShown) {
+                                SystemUiNativePathGlass.markDirty(view)
+                                surface.attachPreDraw(view)
+                                if (!SystemUiNativePathGlass.isInjected(view)) {
+                                    SystemUiNativePathGlass.forceHostRerecord(view)
+                                } else {
+                                    applyGeometry(view, surface)
+                                }
+                            }
+                        }
+                    }
+                })
             }
 
             // Disable MiShadow's circular interior punchout (`isClip = true`) on DynamicIslandBaseContentView

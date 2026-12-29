@@ -3194,7 +3194,32 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
         }
     }
 
+    private var continuousPumpPending = false
+    private val continuousPumpRunnable = Runnable {
+        continuousPumpPending = false
+        if (isAttachedToWindow && isShown && hasWindowFocus() && windowVisibility == View.VISIBLE && alpha > 0.001f) {
+            invalidate()
+        }
+    }
+
+    private fun scheduleContinuousFramePump() {
+        val intervalMs = targetAdapter?.continuousFramePumpIntervalMs ?: 0L
+        if (intervalMs <= 0L || isPressed || SystemClock.uptimeMillis() < barAnimationPriorityUntil) {
+            if (continuousPumpPending) {
+                removeCallbacks(continuousPumpRunnable)
+                continuousPumpPending = false
+            }
+            postInvalidateOnAnimation()
+        } else if (!continuousPumpPending) {
+            continuousPumpPending = postDelayed(continuousPumpRunnable, intervalMs)
+        }
+    }
+
     override fun onDetachedFromWindow() {
+        if (continuousPumpPending) {
+            removeCallbacks(continuousPumpRunnable)
+            continuousPumpPending = false
+        }
         bottomEdge?.dispose()
         bottomEdge = null
         glasmio?.dispose()
@@ -4511,15 +4536,13 @@ internal fun syncOpticalVisibilityCompanions() {
 
         ) {
 
-            postInvalidateOnAnimation()
+            scheduleContinuousFramePump()
 
         }
 
         // Douyin feed video frames are compositor-backed and do not invalidate
 
-        // this overlay, so keep a display-rate pump while the live scene is up
-
-        // while the live scene is up.
+        // this overlay, so keep a paced pump while the live scene is up.
 
         if (targetAdapter?.continuousFramePump == true &&
 
@@ -4527,7 +4550,7 @@ internal fun syncOpticalVisibilityCompanions() {
 
         ) {
 
-            postInvalidateOnAnimation()
+            scheduleContinuousFramePump()
 
         }
 

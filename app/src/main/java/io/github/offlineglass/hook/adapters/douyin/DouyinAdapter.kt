@@ -99,7 +99,9 @@ internal object DouyinAdapter : TargetAdapter {
     override val foregroundMaskInsetDp = 0f
     override val panelHighlightFollowsAllThemes = true
     override val requestedFrameRateMax = 60f
-    override val continuousFramePump = true
+    // Gated per-tab in DouyinNavigationState.needsContinuousHomeFrames (0Hz on static tabs, 30Hz on feed).
+    override val continuousFramePump = false
+    override val continuousFramePumpIntervalMs = 33L
     override val opticalIconBandScale = 1.5f
     override val secondaryBlurScale = 0.72f
     override val skipBackdropStableDelay = true

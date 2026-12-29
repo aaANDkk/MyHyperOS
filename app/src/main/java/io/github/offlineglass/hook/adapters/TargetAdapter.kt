@@ -230,6 +230,8 @@ internal interface TargetAdapter {
     val outerPanelPressScale: Float? get() = null
     val requestedFrameRateMax: Float? get() = null
     val continuousFramePump: Boolean get() = false
+    /** Minimum interval between steady-state continuous frame pumps (0 = every vsync). */
+    val continuousFramePumpIntervalMs: Long get() = 0L
     val observeWindowTouches: Boolean get() = false
     fun onWindowTouch(host: View, event: android.view.MotionEvent) = Unit
     val opticalIconBandScale: Float get() = 1f

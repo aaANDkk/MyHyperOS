@@ -160,7 +160,9 @@ internal object SystemUiNativePathGlass {
                     if (owners.isEmpty() || p.hasThrowable() || !onMain()) return
                     val layer = owners[p.thisObject] ?: return
                     val canvas = p.result as? RecordingCanvas ?: return
+                    layer.ensureRecorded()
                     canvas.drawRenderNode(layer.node)
+                    layer.injected = true
                     if (io.github.offlineglass.BuildConfig.DEBUG) {
                         if (recordings < Int.MAX_VALUE) recordings++
                         seen += layer.role
@@ -180,7 +182,19 @@ internal object SystemUiNativePathGlass {
 
     fun hasLayer(view: View) = layers.containsKey(view)
     fun hasReadyLayer(view: View): Boolean = layers[view]?.hasDisplayLists() == true
+    fun isInjected(view: View): Boolean = layers[view]?.let { it.injected && it.hasDisplayLists() } == true
     fun hasToken(view: View) = tokens.containsKey(view)
+
+    /** Forces the view's host RenderNode to re-run beginRecording on the next draw pass. */
+    fun forceHostRerecord(view: View) {
+        val layer = layers[view] ?: return
+        layer.injected = false
+        layer.host.get()?.let { host ->
+            owners[host] = layer
+            host.discardDisplayList()
+        }
+        view.invalidate()
+    }
     fun isRectangularNativeBlur(view: View): Boolean {
         val api = contract ?: return false
         return runCatching { (api.getMode.invoke(view) as? Int) == BACKGROUND_MODE }.getOrDefault(false)
@@ -206,7 +220,7 @@ internal object SystemUiNativePathGlass {
         // O(1) lossless steady-state fast-path for active static cards during 120Hz shade scroll.
         // Skip for notification rows and dynamically morphing media_panel_bg (preservesNativeRadius)
         // so animated bounds/radius changes never freeze on a prior frame's atlas.
-        if (existing != null && !isDirty && radiusOverride == null && sliderOverride == null &&
+        if (existing != null && existing.injected && !isDirty && radiusOverride == null && sliderOverride == null &&
             !SystemUiGlass.isNotificationBackground(view) && !SystemUiGlass.preservesNativeRadius(view) &&
             existing.isSteady(
                 view.width,
@@ -308,17 +322,27 @@ internal object SystemUiNativePathGlass {
             )
             if (existing == null) {
                 layers[view] = layer
-                layer.host.get()?.let { owners[it] = layer }
+                layer.injected = false
+                layer.host.get()?.let {
+                    owners[it] = layer
+                    it.discardDisplayList()
+                }
                 view.invalidateOutline()
                 SystemUiGlass.sliderContainer(view)?.invalidateOutline()
                 view.invalidate()
-            } else if (changed) {
-                layer.host.get()?.let { owners[it] = layer }
+            } else if (changed || !layer.injected) {
+                layer.injected = false
+                layer.host.get()?.let {
+                    owners[it] = layer
+                    it.discardDisplayList()
+                }
                 view.invalidate()
             }
             if (mode == BACKGROUND_MODE) {
                 setMode(api, view, 0)
                 check(api.getMode.invoke(view) == 0) { "Native rectangular pass still active" }
+                layer.injected = false
+                layer.host.get()?.discardDisplayList()
                 view.invalidate()
             }
             return true
@@ -334,7 +358,11 @@ internal object SystemUiNativePathGlass {
 
     private fun drop(view: View): Boolean {
         val layer = layers.remove(view) ?: return false
-        layer.host.get()?.let(owners::remove)
+        layer.injected = false
+        layer.host.get()?.let {
+            owners.remove(it)
+            it.discardDisplayList()
+        }
         layer.release()
         SystemUiIslandExpanded.onNativeGlassDropped(view)
         view.invalidateOutline()
@@ -375,8 +403,48 @@ internal object SystemUiNativePathGlass {
         private var lastViewW = -1
         private var lastViewH = -1
         private var lastConfigGen = -1
+        var injected = false
 
         fun hasDisplayLists(): Boolean = node.hasDisplayList() && glass.hasDisplayList()
+
+        /** Guarantees node & glass have valid display lists right before drawing into host canvas. */
+        fun ensureRecorded() {
+            if (node.hasDisplayList() && glass.hasDisplayList()) return
+            val params = last ?: return
+            val width = bounds.width()
+            val height = bounds.height()
+            if (width <= 0 || height <= 0) return
+            val rounded = radius > 0f || bottomRadius > 0f
+            val padX = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - width) / 2) else 0
+            val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
+            val glassWidth = width + 2 * padX
+            val glassHeight = height + 2 * padY
+            val path = SystemUiGlassCurve.build(
+                width.toFloat(), height.toFloat(), radius, bottomRadius,
+                sliderCurve, preservesRadiusExtent, glasmioCurve,
+            )
+            val atlasPath = if (padX == 0 && padY == 0) path else android.graphics.Path().also {
+                path.transform(Matrix().apply {
+                    setScale(glassWidth.toFloat() / width, glassHeight.toFloat() / height)
+                }, it)
+            }
+            paint.strokeWidth = params[EDGE_WIDTH]
+            paint.strokeMiter = params[EDGE_POWER]
+            val atlas = glass.beginRecording(glassWidth, glassHeight)
+            try { atlas.drawPath(atlasPath, paint) } finally { glass.endRecording() }
+            val canvas = node.beginRecording(width, height)
+            try {
+                if (rounded) {
+                    if (clipBounds) {
+                        canvas.clipPath(path)
+                        edgeCoverage.clip(canvas, path, width, height)
+                    } else if (!edgeCoverage.clip(canvas, path, width, height)) {
+                        canvas.clipPath(path)
+                    }
+                }
+                canvas.drawRenderNode(glass)
+            } finally { node.endRecording() }
+        }
 
         fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int,
             clipBoundsPath: Boolean): Boolean =
