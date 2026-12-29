@@ -103,14 +103,13 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.6 更新内容
-            - **彻底消除超级岛展开大卡片四角的白色 90° 直角空白**：
-              - 在 `SystemUiNativePathGlass` 新增可选几何边界裁剪开关（仅超级岛展开卡片启用，控制中心与通知栏完全不受影响），先 `canvas.clipPath(path)` 约束硬件背景采样再执行亚像素边缘抗锯齿；同时 `SystemUiIslandExpanded` 不再在 `updateExpandViewBlur` 回调时回退到 0 半径方框 Outline，彻底消除四角白底漏出
-              - 清理 `SystemUiFocusNotificationCorners` 中已确认无效的旧版插件侧 `ModuleBackgroundViewHolder` 兜底钩子与死代码，进一步精简 SystemUI 负载
-            - **新增「系统设置（`com.android.settings`）」作用域与专属页面**：
-              - **Qure G2 连续曲率设置图标美化**：全量内置 50 枚 2x 超采样无损 WebP 图标（仅 ~72 KB），通过 `ResourcesImpl.loadDrawable` + `O(1) SparseArray` 轻量拦截，**自动识别手机与平板（`miui.os.Build.IS_TABLET` / `ro.build.characteristics`）** 并在平板端自动切换横屏平板版「我的设备」图标（`ic_my_device_pad`）
-              - **首页加入 Google 入口**：参考 [ReChronoRain/HyperCeiler](https://github.com/ReChronoRain/HyperCeiler) 拦截 `MiuiSettings.updateHeaderList` 调用 `AddGoogleSettingsHeaders`（内置去重防重复），并自动套用 Qure G2 美化 Google 图标
-              - 支持页面内一键 Root 重启系统设置即时生效
+            ### v1.5.7 更新内容
+            - **彻底消除超级岛展开卡片四角的白色 90° 直角空白**：
+              - 定位根因：外层 `DynamicIslandContentView` 承载小米原生阴影 `MiShadowUtils.setMiShadow`，将其 `Outline` 改为 `Outline.setPath`（`radius == 0`）后，`MiShadow` 按 90° 直角抠空阴影导致四角露出未加阴影的亮底
+              - 还原 `DynamicIslandContentView` 原生圆角 `Outline`（数学验证其完全包络内层 Glasmio G2 曲线、零裁切），由内层 `expandedView`（`MiDrawGlassPath` + `clipPath` + `outline.alpha = 0f`）继续呈现完美 Glasmio G2 连续圆角与液态玻璃高光，同时恢复平滑圆角阴影、彻底消除四角白框
+            - **彻底修复系统设置 Qure G2 图标美化不生效**：
+              - 修复 LSPosed 现代 API（`InMemoryDexClassLoader`）下 `classLoader.getResourceAsStream("assets/...")` 读不到图标的问题，改为直接通过 `module.moduleApplicationInfo.sourceDir`（`ZipFile`）+ `createPackageContext` 多级兜底读取 50 枚 2x 无损 WebP 图标
+              - 补全 HyperOS 4 子类 `MiuiResourcesImpl.loadDrawable` 以及 `Resources.getDrawable` / `getDrawableForDensity` 拦截，优先于系统主题生效，自动区分手机（`ic_my_device`）与平板（`ic_my_device_pad`），与首页 Google 入口完美配套
 
             ### LSPosed 作用域提示
             - 新增系统设置美化与 Google 入口需在 LSPosed 中勾选 **设置（`com.android.settings`）**（已写入推荐作用域列表，更新后可一键自动勾选并重启设置）

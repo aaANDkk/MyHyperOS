@@ -3,7 +3,6 @@ package io.github.offlineglass.hook.adapters.systemui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Outline
-import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -16,13 +15,18 @@ import java.util.WeakHashMap
 
 /**
  * Applies Glasmio G2 continuous-curvature corners to the expanded Super Island big card
- * (`expandedView`, `fakeExpandedView`, and their outer clip containers in `IslandPropertyUpdater` /
- * `FakeViewAnimator`) while preserving HyperOS 4's native `MiGlass` liquid-glass material.
+ * (`expandedView` and `fakeExpandedView`) while preserving HyperOS 4's native `MiGlass`
+ * liquid-glass material AND native rounded `MiShadow` on `DynamicIslandContentView`.
+ *
+ * Note: `DynamicIslandContentView` owns `MiShadowUtils.setMiShadow(...)` and MUST keep its native
+ * `Outline.setRoundRect(..., island_radius)` so `MiShadow` does not punch a 90° square shadow
+ * cutout (which happens whenever `Outline.setPath` sets `radius == 0`). Because `RoundRect(r)`
+ * encloses `Glasmio(r)` everywhere without clipping a single pixel of the G2 shoulder, the inner
+ * `expandedView` cleanly renders the exact Glasmio G2 curve via `MiDrawGlassPath` + `clipPath`.
  */
 internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
     private val main = Handler(Looper.getMainLooper())
     private val hooks = mutableMapOf<ClassLoader, MutableList<XC_MethodHook.Unhook>>()
-    private val clipRect = Rect()
 
     private class Surface(val loader: ClassLoader, val radiusResId: Int) {
         var nativeOutline: ViewOutlineProvider? = null
@@ -62,7 +66,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 val h = view.height.toFloat()
                 if (w <= 0f || h <= 0f) return
                 // Invoke nativeOutline first so updateExpandViewBlur$1$1 can still sync
-                // RenderNode.setPosition, but never leave a 0-radius 90° square clip on the view.
+                // RenderNode.setPosition, then clip to the exact Glasmio G2 contour with zero shadow alpha.
                 probe.setEmpty()
                 runCatching { nativeOutline?.getOutline(view, probe) }
                 val radius = readFittedRadius(view)
@@ -73,6 +77,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 outline.setPath(
                     SystemUiGlassCurve.contour(w, h, radius, slider = false, glasmio = glasmio),
                 )
+                outline.alpha = 0f
             }
         }
 
@@ -121,7 +126,6 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
         hooks[loader] = handles
         val radius = context.resources.getIdentifier("island_radius", "dimen", context.packageName)
 
-        // 1. Expanded view background / native MiGlass upgrade (`expandedView` & `fakeExpandedView`).
         runCatching {
             val base = loader.loadClass("miui.systemui.dynamicisland.window.content.DynamicIslandBaseContentView")
             val update = SystemUiMemberContract.unique(
@@ -142,7 +146,6 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                         view.addOnAttachStateChangeListener(this@SystemUiIslandExpanded)
                         Surface(loader, radius)
                     }
-                    // Capture the fresh native outline installed by updateBackgroundBg.
                     if (view.outlineProvider !== surface.glasmioOutline) {
                         surface.nativeOutline = view.outlineProvider
                     }
@@ -150,7 +153,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 }
             })
 
-            // Keep NativePathGlass synced when DynamicIslandContentView.updateExpandViewBlur resets outline.
+            // Keep NativePathGlass synced when DynamicIslandContentView.updateExpandViewBlur updates outline.
             runCatching {
                 val contentCls = loader.loadClass("miui.systemui.dynamicisland.window.content.DynamicIslandContentView")
                 val updateBlur = SystemUiMemberContract.unique(
@@ -171,56 +174,6 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 })
             }
         }.onFailure { SystemUiGlass.diagnostic("expanded island unavailable: ${it.message}") }
-
-        // 2. Outer container clip outlines (`DynamicIslandContentView` / `DynamicIslandContentFakeView`).
-        // These container FrameLayouts have no MiGlass pass; replacing their circular Outline.setRoundRect
-        // with Glasmio G2 eliminates the circular outer clip that previously overrode the expanded card.
-        val containerOutlineClasses = listOf(
-            "miui.systemui.dynamicisland.anim.ui.animator.IslandPropertyUpdater\$updateContainer\$1",
-            "miui.systemui.dynamicisland.anim.ui.animator.FakeViewAnimator\$updateFakeViewState\$1",
-            "miui.systemui.dynamicisland.anim.ui.animator.FakeViewAnimator\$updateFakeViewStateForAppAnim\$1",
-            "miui.systemui.dynamicisland.window.content.DynamicIslandContentFakeView\$updateOutline\$1",
-        )
-        var containerCount = 0
-        for (className in containerOutlineClasses) {
-            runCatching {
-                val cls = Class.forName(className, false, loader)
-                val getOutline = cls.getDeclaredMethod("getOutline", View::class.java, Outline::class.java)
-                handles += XposedBridge.hookMethod(getOutline, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
-                        val config = SystemUiGlass.config ?: return
-                        if (!config.enabled || !config.systemUiShadeContinuousCorners) return
-                        val outline = p.args[1] as? Outline ?: return
-                        if (outline.isEmpty || !outline.getRect(clipRect) || clipRect.isEmpty) return
-                        val rawRadius = outline.radius
-                        if (!rawRadius.isFinite() || rawRadius <= 0f) return
-                        val w = clipRect.width().toFloat()
-                        val h = clipRect.height().toFloat()
-                        if (w <= 0f || h <= 0f) return
-                        // Collapsed pill / full semicircle ends already have continuous curvature.
-                        if (rawRadius >= minOf(w, h) * 0.5f - 0.5f) return
-                        val fitted = SystemUiMaterial.fittedRadius(w, h, rawRadius)
-                        if (fitted <= 0f) return
-                        val path = SystemUiGlassCurve.contour(
-                            w,
-                            h,
-                            fitted,
-                            slider = false,
-                            glasmio = config.systemUiGlasmioCurve,
-                        )
-                        path.offset(clipRect.left.toFloat(), clipRect.top.toFloat())
-                        val alpha = outline.alpha
-                        outline.setPath(path)
-                        outline.alpha = alpha
-                    }
-                })
-                containerCount++
-            }
-        }
-        if (containerCount > 0) {
-            SystemUiGlass.diagnostic("expanded island container outline hooks installed ($containerCount)")
-        }
     }
 
     // Native material mode never swaps out HyperOS 4's backdrop renderer.
@@ -235,7 +188,6 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 }
             }
             if (SystemUiNativePathGlass.hasLayer(view)) {
-                // PATH_MODE is active (MiViewBlurMode=0); safe to clip children with Glasmio path.
                 if (view.outlineProvider !== surface.glasmioOutline) {
                     if (view.outlineProvider != null) surface.nativeOutline = view.outlineProvider
                     view.outlineProvider = surface.glasmioOutline
@@ -243,8 +195,6 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 view.clipToOutline = true
                 view.invalidateOutline()
             } else {
-                // Keep rectangular outline while BACKGROUND_MODE=1 is active so MiGlass never degrades
-                // to flat matte blur, and retry on the next pre-draw once the view is visible/laid out.
                 if (view.outlineProvider === surface.glasmioOutline && surface.nativeOutline != null) {
                     view.outlineProvider = surface.nativeOutline
                     view.invalidateOutline()
@@ -254,8 +204,6 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
             return
         }
 
-        // Classic blur (no MiGlass token) or solid fallback:
-        // Never publish a non-rectangular path outline while HWUI rectangular blur is active.
         if (SystemUiNativePathGlass.isRectangularNativeBlur(view)) {
             if (view.outlineProvider === surface.glasmioOutline && surface.nativeOutline != null) {
                 view.outlineProvider = surface.nativeOutline
