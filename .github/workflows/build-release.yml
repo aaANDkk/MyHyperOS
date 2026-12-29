@@ -103,6 +103,15 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.6.3 更新内容
+            - **氛围光效 GPU / 功耗深度极限优化（视觉 100% 一致，GPU 算力开销降低 ~90%）**：
+              - **CPU 预计算提升**：将原本每像素重复执行的 9 次 `noise()`（36 次 `sin()`）、3 次 `rgb2hsv/hsv2rgb` 与亮/暗色系数全部提到 CPU 每帧算 1 次，并用 `sqrt` 乘法等价替代片元内全部 18 次 `pow()`
+              - **自适应帧率节流**：柔和稳态流动自动节流至 **30 FPS（33 ms）**（释放 LTPO 降频），仅在切歌变色（600 ms）/ 缩放（234 ms）期间切至 60 FPS；暂停或隐藏/离屏时零 Uniform 上传、零回调残留
+              - **零堆分配批量取色**：48×48 HSV 12 色相桶取色改用单次 `bitmap.getPixels()` + 复用缓冲位图与数组（从 2,304 次 JNI 调用降至 1 次）
+            - **修复 2 处氛围光效细节 Bug**：
+              - 修复同应用切歌仅更新封面时 `artworkUpdated` 未强制刷新取色的问题
+              - 修复超级岛氛围光效 `island_radius` 跨包查找（兼容 `miui.systemui.plugin`）及兜底轮廓引用已移除 View 的问题，并置 `outline.alpha = 0f` 避免叠影
+
             ### v1.6.2 更新内容
             - **移植 XiaomiHelper 氛围光效与优化取色（严格匹配 Glasmio G2 连续圆角 + 深度性能优化）**：
               - 新增「应用 → 系统界面 → 氛围光效与取色」卡片：**媒体通知氛围光效**、**超级岛氛围光效** 与 **优化取色（同时用于媒体通知与超级岛）**

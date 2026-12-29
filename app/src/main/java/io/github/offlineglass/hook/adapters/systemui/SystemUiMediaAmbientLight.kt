@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -65,6 +66,21 @@ internal object SystemUiMediaAmbientLight {
             Thread(task, "MyHyperOS-AmbientColor").apply { isDaemon = true }
         }
     }
+
+    // Reusable 48x48 color-extraction scratch buffers (allocated lazily only if ambient light runs)
+    private val extractLock = Any()
+    private val sampleBitmap by lazy {
+        Bitmap.createBitmap(AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
+    }
+    private val sampleCanvas by lazy { Canvas(sampleBitmap) }
+    private val samplePixels by lazy { IntArray(AMBIENT_SAMPLE_SIZE * AMBIENT_SAMPLE_SIZE) }
+    private val bucketWeights by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
+    private val bucketRed by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
+    private val bucketGreen by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
+    private val bucketBlue by lazy { FloatArray(AMBIENT_HUE_BUCKETS) }
+    private val sampleHsv by lazy { FloatArray(3) }
+    private val sampleBounds = Rect(0, 0, AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE)
+    private val savedBounds = Rect()
 
     fun install(loader: ClassLoader) {
         classLoader = loader
@@ -313,7 +329,8 @@ internal object SystemUiMediaAmbientLight {
             val glasmio = config?.systemUiGlasmioCurve ?: true
             val rawRadius = readRadius(view)
             if (rawRadius <= 0f) {
-                original.outlineProvider?.getOutline(original, outline)
+                original.outlineProvider?.getOutline(view, outline)
+                outline.alpha = 0f
                 return
             }
             val scale = if (!island && config?.enabled == true) {
@@ -340,6 +357,7 @@ internal object SystemUiMediaAmbientLight {
             } else {
                 outline.setRoundRect(0, 0, view.width, view.height, fitted)
             }
+            outline.alpha = 0f
         }
 
         private fun readRadius(view: View): Float {
@@ -348,6 +366,9 @@ internal object SystemUiMediaAmbientLight {
             if (id < 0) {
                 val dimenName = if (island) "island_radius" else "notification_item_bg_radius"
                 id = res.getIdentifier(dimenName, "dimen", view.context.packageName)
+                if (id == 0 && island) {
+                    id = res.getIdentifier(dimenName, "dimen", "miui.systemui.plugin")
+                }
                 cachedDimenId = id
             }
             if (id != 0) {
@@ -355,7 +376,7 @@ internal object SystemUiMediaAmbientLight {
                 if (value.isFinite() && value > 0f) return value
             }
             probe.setEmpty()
-            runCatching { original.outlineProvider?.getOutline(original, probe) }
+            runCatching { original.outlineProvider?.getOutline(view, probe) }
             return if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) probe.radius else 0f
         }
     }
@@ -618,7 +639,7 @@ internal object SystemUiMediaAmbientLight {
             private fun syncAmbientVisibility() {
                 val d = drawable as? AmbientLightDrawable ?: return
                 val active = isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
-                if (active) d.invalidateSelf()
+                if (active) d.invalidateSelf() else d.cancelScheduledFrame()
             }
             override fun onWindowVisibilityChanged(visibility: Int) {
                 super.onWindowVisibilityChanged(visibility)
@@ -631,6 +652,10 @@ internal object SystemUiMediaAmbientLight {
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
                 syncAmbientVisibility()
+            }
+            override fun onDetachedFromWindow() {
+                super.onDetachedFromWindow()
+                (drawable as? AmbientLightDrawable)?.cancelScheduledFrame()
             }
         }.apply {
             id = View.generateViewId()
@@ -665,7 +690,7 @@ internal object SystemUiMediaAmbientLight {
         val pkg = fldPackageName?.get(media) as? String ?: return
         val artwork = fldArtwork?.get(media) as? Icon
         if (context != null && (artworkUpdated || player.packageName != pkg || player.artwork !== artwork)) {
-            updateColor(player, context, media, pkg, artwork, force = false)
+            updateColor(player, context, media, pkg, artwork, force = artworkUpdated)
         }
     }
 
@@ -724,49 +749,62 @@ internal object SystemUiMediaAmbientLight {
         return color
     }
 
-    /** Exact 48x48 HSV 12-hue-bucket dominant color extraction from HowieHChen/XiaomiHelper. */
-    private fun extractArtworkAmbientColor(drawable: Drawable): Int? {
-        val bitmap = Bitmap.createBitmap(AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE, Bitmap.Config.ARGB_8888)
-        val previousBounds = Rect(drawable.bounds)
-        return try {
-            drawable.bounds = Rect(0, 0, AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE)
-            val canvas = Canvas(bitmap)
-            canvas.drawColor(Color.TRANSPARENT)
-            drawable.draw(canvas)
+    /** Zero-alloc 48x48 HSV 12-hue-bucket dominant color extraction (single JNI getPixels call). */
+    private fun extractArtworkAmbientColor(drawable: Drawable): Int? = synchronized(extractLock) {
+        savedBounds.set(drawable.bounds)
+        try {
+            drawable.bounds = sampleBounds
+            sampleCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            drawable.draw(sampleCanvas)
 
-            val weights = FloatArray(AMBIENT_HUE_BUCKETS)
-            val red = FloatArray(AMBIENT_HUE_BUCKETS)
-            val green = FloatArray(AMBIENT_HUE_BUCKETS)
-            val blue = FloatArray(AMBIENT_HUE_BUCKETS)
-            val hsv = FloatArray(3)
-            for (y in 0 until AMBIENT_SAMPLE_SIZE) {
-                for (x in 0 until AMBIENT_SAMPLE_SIZE) {
-                    val pixel = bitmap.getPixel(x, y)
-                    val alpha = Color.alpha(pixel)
-                    if (alpha < MIN_AMBIENT_ALPHA) continue
-                    Color.RGBToHSV(Color.red(pixel), Color.green(pixel), Color.blue(pixel), hsv)
-                    if (hsv[1] < MIN_AMBIENT_SATURATION) continue
-                    val bucket = (hsv[0] / 360f * AMBIENT_HUE_BUCKETS)
-                        .toInt()
-                        .coerceIn(0, AMBIENT_HUE_BUCKETS - 1)
-                    val weight = (alpha / 255f) * (0.45f + 0.55f * hsv[1])
-                    weights[bucket] += weight
-                    red[bucket] += Color.red(pixel) * weight
-                    green[bucket] += Color.green(pixel) * weight
-                    blue[bucket] += Color.blue(pixel) * weight
+            val pixels = samplePixels
+            sampleBitmap.getPixels(pixels, 0, AMBIENT_SAMPLE_SIZE, 0, 0, AMBIENT_SAMPLE_SIZE, AMBIENT_SAMPLE_SIZE)
+
+            val weights = bucketWeights
+            val red = bucketRed
+            val green = bucketGreen
+            val blue = bucketBlue
+            val hsv = sampleHsv
+            weights.fill(0f)
+            red.fill(0f)
+            green.fill(0f)
+            blue.fill(0f)
+
+            for (pixel in pixels) {
+                val alpha = (pixel ushr 24) and 0xff
+                if (alpha < MIN_AMBIENT_ALPHA) continue
+                val r = (pixel ushr 16) and 0xff
+                val g = (pixel ushr 8) and 0xff
+                val b = pixel and 0xff
+                Color.RGBToHSV(r, g, b, hsv)
+                if (hsv[1] < MIN_AMBIENT_SATURATION) continue
+                val bucket = (hsv[0] / 360f * AMBIENT_HUE_BUCKETS)
+                    .toInt()
+                    .coerceIn(0, AMBIENT_HUE_BUCKETS - 1)
+                val weight = (alpha / 255f) * (0.45f + 0.55f * hsv[1])
+                weights[bucket] += weight
+                red[bucket] += r * weight
+                green[bucket] += g * weight
+                blue[bucket] += b * weight
+            }
+
+            var dominant = -1
+            var maxWeight = 0f
+            for (i in 0 until AMBIENT_HUE_BUCKETS) {
+                val w = weights[i]
+                if (w > maxWeight) {
+                    maxWeight = w
+                    dominant = i
                 }
             }
-            val dominant = weights.indices.maxByOrNull(weights::get) ?: return null
-            val total = weights[dominant]
-            if (total <= 0f) return null
+            if (dominant < 0 || maxWeight <= 0f) return null
             Color.rgb(
-                (red[dominant] / total).toInt().coerceIn(0, 255),
-                (green[dominant] / total).toInt().coerceIn(0, 255),
-                (blue[dominant] / total).toInt().coerceIn(0, 255),
+                (red[dominant] / maxWeight).toInt().coerceIn(0, 255),
+                (green[dominant] / maxWeight).toInt().coerceIn(0, 255),
+                (blue[dominant] / maxWeight).toInt().coerceIn(0, 255),
             )
         } finally {
-            drawable.bounds = previousBounds
-            bitmap.recycle()
+            drawable.bounds = savedBounds
         }
     }
 }
