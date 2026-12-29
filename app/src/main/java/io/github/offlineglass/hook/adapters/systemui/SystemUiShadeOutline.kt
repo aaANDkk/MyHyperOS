@@ -75,15 +75,14 @@ internal object SystemUiShadeOutline {
                         return
                     }
                     if (!source.getRect(binding.rect) || binding.rect.isEmpty) return
-                    // Keep ViewOutlineProvider.BACKGROUND outlines synced with live view bounds
-                    // when animators resize via setLeftTopRightBottom() before drawBackground().
-                    if (host === surface && !SystemUiGlass.isNotificationBackground(surface) &&
+                    // Read-only local rect sync for media_panel_bg during setLeftTopRightBottom();
+                    // never mutate Drawable.setBounds() inside RenderNode.setOutline().
+                    if (host === surface && SystemUiGlass.preservesNativeRadius(surface) &&
                         host.outlineProvider === ViewOutlineProvider.BACKGROUND &&
                         host.width > 0 && host.height > 0 &&
                         binding.rect.left == 0 && binding.rect.top == 0 &&
                         (binding.rect.right != host.width || binding.rect.bottom != host.height)
                     ) {
-                        host.background?.setBounds(0, 0, host.width, host.height)
                         binding.rect.set(0, 0, host.width, host.height)
                     }
                     // Notify NativePathGlass whenever native outline geometry changes.
