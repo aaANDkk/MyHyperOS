@@ -173,6 +173,33 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                     }
                 })
             }
+
+            // Disable MiShadow's circular interior punchout (`isClip = true`) on DynamicIslandBaseContentView
+            // so the shadow flows seamlessly from the inner Glasmio G2 shoulder without leaving a 2-3px
+            // unshadowed bright crescent sliver between Circle(R) and Glasmio(R).
+            runCatching {
+                val shadowUtils = Class.forName("miuix.core.util.MiShadowUtils", false, loader)
+                val f = Float::class.javaPrimitiveType!!
+                val setMiShadow = shadowUtils.getDeclaredMethod(
+                    "setMiShadow",
+                    View::class.java,
+                    Int::class.javaPrimitiveType!!,
+                    f,
+                    f,
+                    f,
+                    f,
+                    Boolean::class.javaPrimitiveType!!,
+                ).apply { isAccessible = true }
+                handles += XposedBridge.hookMethod(setMiShadow, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(p: MethodHookParam) {
+                        val config = SystemUiGlass.config ?: return
+                        if (!config.enabled || !config.systemUiShadeContinuousCorners) return
+                        if (p.args[6] == true && base.isInstance(p.args[0])) {
+                            p.args[6] = false
+                        }
+                    }
+                })
+            }
         }.onFailure { SystemUiGlass.diagnostic("expanded island unavailable: ${it.message}") }
     }
 
