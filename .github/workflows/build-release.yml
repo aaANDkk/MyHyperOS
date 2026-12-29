@@ -103,6 +103,12 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.6.6 更新内容
+            - **彻底修复氛围光效不显示的致死根因**：
+              - 经核验 HyperOS 4 `SystemUI.apk`，`MediaData.isPlaying` 为装箱类型 `java.lang.Boolean` 而非基本类型 `boolean`；此前误用 `Field.getBoolean()` 抛出异常被吞导致 `playing` 恒为 `false`、光效透明度永久冻结在 `0.8%` 隐形状态，现改为 `.get() == true`（`enableFullAod` 同步修复）
+              - 暂停状态下淡入系数不再可能冻死在 0% 透明
+              - 支持免重启系统界面实时热开关：冷启动仅轻量记录活跃媒体控制器弱引用（关闭时零 View、零线程、零 GPU 渲染），打开开关当场生效、关闭当场还原
+
             ### v1.6.5 更新内容
             - **精简氛围光效与取色入口为两个独立开关**：
               - **氛围光效**：对媒体通知与超级岛同步生效，严格匹配 Glasmio G2 连续圆角（关闭时零 Hook 开销）

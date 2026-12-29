@@ -90,6 +90,8 @@ internal class AmbientLightDrawable(
         runCatching {
             runtimeShader = RuntimeShader(AGSL_SRC)
             paint.shader = runtimeShader
+        }.onFailure {
+            io.github.offlineglass.hook.compat.XposedBridge.log("MyHyperOS AmbientLightDrawable shader failed: $it")
         }
     }
 
@@ -227,7 +229,8 @@ internal class AmbientLightDrawable(
         if (w > 0f && h > 0f) {
             elapsed = if (paused) pauseTime - startTime - pauseDuration else now - startTime - pauseDuration
             val timeSec = elapsed / 1000f
-            val fade = (elapsed / LIGHT_ANIM_DURATION).coerceIn(0f, 1f)
+            // Never freeze a paused card at 0% opacity if pause() arrived right after attach().
+            val fade = if (paused) 1f else (elapsed / LIGHT_ANIM_DURATION).coerceIn(0f, 1f)
 
             if (w != lastW || h != lastH || fade != lastFade) {
                 shader.setFloatUniform("uGeom", 1f / w, 1f / h, h / w, fade)
@@ -329,9 +332,7 @@ internal class AmbientLightDrawable(
             }
         }
         shader.setFloatUniform("uColorA", colorA)
-        if (!light) {
-            shader.setFloatUniform("uColorB", colorB)
-        }
+        shader.setFloatUniform("uColorB", colorB)
     }
 
     @Deprecated("Deprecated in Java", ReplaceWith("PixelFormat.TRANSLUCENT", "android.graphics.PixelFormat"))

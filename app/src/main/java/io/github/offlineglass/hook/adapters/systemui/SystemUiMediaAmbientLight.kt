@@ -50,6 +50,8 @@ internal object SystemUiMediaAmbientLight {
 
     private val main = Handler(Looper.getMainLooper())
     private val players = CopyOnWriteArrayList<Player>()
+    private val ncOwners = java.util.Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+    private val diOwners = java.util.Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val artworkColorCache = WeakHashMap<Icon, Int>()
 
     private var classLoader: ClassLoader? = null
@@ -84,7 +86,10 @@ internal object SystemUiMediaAmbientLight {
 
     fun install(loader: ClassLoader) {
         classLoader = loader
-        syncHooksIfNeeded()
+        // Install ultra-light lifecycle hooks on MiuiMediaViewControllerImpl / MiuiIslandMediaViewBinderImpl
+        // (invoked only on media card attach/track change — zero idle overhead) so we never miss a
+        // controller created before async config sync and can live-toggle without restarting SystemUI.
+        ensureHooksInstalled(loader)
     }
 
     fun configure(mediaAmbient: Boolean, islandAmbient: Boolean, optimizedColor: Boolean) {
@@ -115,12 +120,20 @@ internal object SystemUiMediaAmbientLight {
     }
 
     private fun applyConfigure(ncChanged: Boolean, diChanged: Boolean, colorChanged: Boolean) {
-        syncHooksIfNeeded()
-        if (ncChanged && !ncEnabled) {
-            players.filter { !it.island }.forEach(::removePlayer)
+        classLoader?.let(::ensureHooksInstalled)
+        if (ncChanged) {
+            if (ncEnabled) {
+                ncOwners.toList().forEach { bindNotificationCenter(it) }
+            } else {
+                players.filter { !it.island }.forEach(::removePlayer)
+            }
         }
-        if (diChanged && !diEnabled) {
-            players.filter { it.island }.forEach(::removePlayer)
+        if (diChanged) {
+            if (diEnabled) {
+                diOwners.toList().forEach { bindDynamicIsland(it) }
+            } else {
+                players.filter { it.island }.forEach(::removePlayer)
+            }
         }
         if (colorChanged) {
             synchronized(artworkColorCache) { artworkColorCache.clear() }
@@ -138,22 +151,21 @@ internal object SystemUiMediaAmbientLight {
         refreshCorners()
     }
 
-    private fun syncHooksIfNeeded() {
-        val loader = classLoader ?: return
-        if (ncEnabled && !ncHooked) {
+    private fun ensureHooksInstalled(loader: ClassLoader) {
+        if (!ncHooked) {
             ncHooked = true
             runCatching { hookNotificationCenter(loader) }
                 .onFailure {
                     ncHooked = false
-                    SystemUiGlass.diagnostic("media ambient light hook unavailable: ${it.message}")
+                    XposedBridge.log("MyHyperOS media ambient light hook unavailable: $it")
                 }
         }
-        if (diEnabled && !diHooked) {
+        if (!diHooked) {
             diHooked = true
             runCatching { hookDynamicIsland(loader) }
                 .onFailure {
                     diHooked = false
-                    SystemUiGlass.diagnostic("island ambient light hook unavailable: ${it.message}")
+                    XposedBridge.log("MyHyperOS island ambient light hook unavailable: $it")
                 }
         }
     }
@@ -405,9 +417,12 @@ internal object SystemUiMediaAmbientLight {
         type.declaredMethods.firstOrNull { it.name == "attach" && it.parameterCount == 1 }?.let { m ->
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!ncEnabled || p.hasThrowable()) return
+                    if (p.hasThrowable()) return
                     val controller = p.thisObject ?: return
-                    onMain { bindNotificationCenter(controller) }
+                    onMain {
+                        ncOwners.add(controller)
+                        if (ncEnabled) bindNotificationCenter(controller)
+                    }
                 }
             })
         }
@@ -415,18 +430,23 @@ internal object SystemUiMediaAmbientLight {
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val controller = p.thisObject ?: return
-                    val player = find(controller) ?: return
-                    onMain { removePlayer(player) }
+                    onMain {
+                        ncOwners.remove(controller)
+                        find(controller)?.let(::removePlayer)
+                    }
                 }
             })
         }
         type.declaredMethods.firstOrNull { it.name == "bindMediaData" && it.parameterCount == 1 }?.let { m ->
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!ncEnabled || p.hasThrowable()) return
+                    if (p.hasThrowable()) return
                     val controller = p.thisObject ?: return
                     val media = p.args[0]
-                    onMain { bindNotificationCenter(controller, media) }
+                    onMain {
+                        ncOwners.add(controller)
+                        if (ncEnabled) bindNotificationCenter(controller, media)
+                    }
                 }
             })
         }
@@ -475,7 +495,7 @@ internal object SystemUiMediaAmbientLight {
         val ctx = ncContext?.get(controller) as? Context ?: return
         val fullAod = ncFullAodController?.get(controller)?.let { runCatching { lazyGet?.invoke(it) }.getOrNull() }
         val inDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val dark = player.inFullAod || inDark || (fullAod != null && runCatching { enableFullAod?.getBoolean(fullAod) }.getOrNull() == true)
+        val dark = player.inFullAod || inDark || (fullAod != null && runCatching { enableFullAod?.get(fullAod) }.getOrNull() == true)
         player.main?.drawable?.setLightMode(!dark)
     }
 
@@ -504,9 +524,12 @@ internal object SystemUiMediaAmbientLight {
         type.declaredMethods.firstOrNull { it.name == "attach" && it.parameterCount == 2 }?.let { m ->
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!diEnabled || p.hasThrowable()) return
+                    if (p.hasThrowable()) return
                     val binder = p.thisObject ?: return
-                    onMain { bindDynamicIsland(binder) }
+                    onMain {
+                        diOwners.add(binder)
+                        if (diEnabled) bindDynamicIsland(binder)
+                    }
                 }
             })
         }
@@ -514,18 +537,23 @@ internal object SystemUiMediaAmbientLight {
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val binder = p.thisObject ?: return
-                    val player = find(binder) ?: return
-                    onMain { removePlayer(player) }
+                    onMain {
+                        diOwners.remove(binder)
+                        find(binder)?.let(::removePlayer)
+                    }
                 }
             })
         }
         type.declaredMethods.firstOrNull { it.name == "bindMediaData" && it.parameterCount == 1 }?.let { m ->
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!diEnabled || p.hasThrowable()) return
+                    if (p.hasThrowable()) return
                     val binder = p.thisObject ?: return
                     val media = p.args[0]
-                    onMain { bindDynamicIsland(binder, media) }
+                    onMain {
+                        diOwners.add(binder)
+                        if (diEnabled) bindDynamicIsland(binder, media)
+                    }
                 }
             })
         }
@@ -610,7 +638,8 @@ internal object SystemUiMediaAmbientLight {
 
     private fun ensureBackgrounds(player: Player, holder: Any, dummy: Any?, media: Any?): Boolean {
         players.filter { it.owner.get() == null }.forEach(::removePlayer)
-        player.playing = media != null && runCatching { fldIsPlaying?.getBoolean(media) }.getOrNull() == true
+        // MediaData.isPlaying is boxed java.lang.Boolean in HyperOS 4; MUST use .get(), NOT .getBoolean().
+        player.playing = media != null && runCatching { fldIsPlaying?.get(media) }.getOrNull() == true
         if (player.main?.holder?.get() === holder && player.dummy?.holder?.get() === dummy) return true
         listOfNotNull(player.main, player.dummy).forEach { runCatching { it.restore() } }
         player.main = null
@@ -627,6 +656,8 @@ internal object SystemUiMediaAmbientLight {
                 }
             }
             true
+        }.onFailure {
+            XposedBridge.log("MyHyperOS ambient light install failed (island=${player.island}): $it")
         }.getOrDefault(false)
     }
 
