@@ -56,7 +56,7 @@ internal object DouyinAdapter : TargetAdapter {
             DouyinLiveMaskHooks.install()
             DouyinLiveWindowInsets.install(lpparam.classLoader)
             DouyinLongPressInsets.install(lpparam.classLoader)
-            DouyinSeekMaskHooks.install()
+            DouyinSeekMaskHooks.installViewStubOnly()
             DouyinCommentLayoutHooks.install(lpparam.classLoader)
             DouyinChatInsets.installInputDiscovery(lpparam.classLoader)
         }
@@ -67,8 +67,7 @@ internal object DouyinAdapter : TargetAdapter {
     // video are independent of the tab display lists.
     override val staticGlasmioArtwork = true
     override val glasmioTabLabels get() = targetSpec.entryLabels
-    override fun pageFeedCollapseEnabled(config: io.github.offlineglass.config.GlassConfig) =
-        config.feedScrollCollapse
+    override fun pageFeedCollapseEnabled(config: io.github.offlineglass.config.GlassConfig): Boolean? = null
     override val acceptsVersionedStartupPreferences = true
     override fun onConfigurationReady(context: android.content.Context,
         param: io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage.LoadPackageParam) {
@@ -79,12 +78,6 @@ internal object DouyinAdapter : TargetAdapter {
             (context as? android.app.Activity)?.window?.decorView?.let { root ->
                 root.post { DouyinTopBar.recoverAttachedRow(root) }
             }
-        }
-        val snapshot = io.github.offlineglass.hook.HookConfigReader.startupSnapshot(param.packageName) ?: return
-        runCatching {
-            java.io.File(context.getExternalFilesDir(null), "dy_startup_config_status.txt").writeText(
-                "time=${System.currentTimeMillis()} enabled=${snapshot.enabled} liquid=${snapshot.liquidGlassEnabled} " +
-                    "detached=${snapshot.detachedPublish} blur=${snapshot.blurRadius}\n")
         }
     }
     override val releaseOutlineClipping = true
@@ -105,7 +98,7 @@ internal object DouyinAdapter : TargetAdapter {
     override val persistentNavigationOpticalMix = false
     override val foregroundMaskInsetDp = 0f
     override val panelHighlightFollowsAllThemes = true
-    override val requestedFrameRateMax = 120f
+    override val requestedFrameRateMax = 60f
     override val continuousFramePump = true
     override val opticalIconBandScale = 1.5f
     override val secondaryBlurScale = 0.72f

@@ -57,6 +57,11 @@ internal object HyperOsApps {
             val hm = hmEntryFor(hmPkg) ?: return null
             return TargetSpec(detailRoute, hm.packageName, hm.displayName, AdapterSource.DEDICATED)
         }
+        if (detailRoute.startsWith(HC_ROUTE_PREFIX)) {
+            val hcPkg = detailRoute.removePrefix(HC_ROUTE_PREFIX)
+            val hc = hcEntryFor(hcPkg) ?: return null
+            return TargetSpec(detailRoute, hc.packageName, hc.displayName, AdapterSource.DEDICATED)
+        }
         return AppCatalog.uiTargets.firstOrNull { it.key == detailRoute.substringBefore('/') }
     }
 

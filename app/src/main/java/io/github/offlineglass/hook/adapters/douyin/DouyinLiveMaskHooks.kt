@@ -1,19 +1,20 @@
 package io.github.offlineglass.hook.adapters.douyin
 
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.util.WeakHashMap
 
-/** Only the standalone live-preview bottom gradient; no changes to interactive layers. */
+/** Consolidated bottom-gradient mask hooks (live preview + seekbar) with O(1) fast-path. */
 internal object DouyinLiveMaskHooks {
     private var installed = false
     private val masks = WeakHashMap<View, Boolean>()
     private var reported = false
 
-    private fun matches(view: View, background: Drawable?): Boolean {
+    internal fun matchesLive(view: View, background: Drawable?): Boolean {
         if (masks.containsKey(view)) return true
         if (!DouyinBottomMaskShape.matches(view, background, live = true)) return false
         val parent = view.parent as? ViewGroup ?: return false
@@ -42,20 +43,26 @@ internal object DouyinLiveMaskHooks {
         return false
     }
 
+    private fun matchesAny(view: View, background: Drawable?): Boolean =
+        matchesLive(view, background) || DouyinSeekMaskHooks.matchesSeek(view, background)
+
     fun install() {
         if (installed) return
         installed = true
         XposedBridge.hookAllMethods(View::class.java, "onAttachedToWindow", object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
                 val view = p.thisObject as? View ?: return
-                if (view.background != null && matches(view, view.background)) view.background = null
+                if (view.javaClass != View::class.java) return
+                val bg = view.background as? GradientDrawable ?: return
+                if (matchesAny(view, bg)) view.background = null
             }
         })
         val guard = object : XC_MethodHook() {
             override fun beforeHookedMethod(p: MethodHookParam) {
-                val background = p.args.firstOrNull() as? Drawable ?: return
                 val view = p.thisObject as? View ?: return
-                if (matches(view, background)) p.args[0] = null
+                if (view.javaClass != View::class.java) return
+                val bg = p.args.firstOrNull() as? GradientDrawable ?: return
+                if (matchesAny(view, bg)) p.args[0] = null
             }
         }
         XposedBridge.hookAllMethods(View::class.java, "setBackground", guard)

@@ -105,7 +105,12 @@ internal object SystemUiNativePathGlass {
                     if (existing == null || !existing.contentEquals(value)) {
                         tokens[view] = value.copyOf()
                         dirtyViews[view] = true
-                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
+                        SystemUiIslandExpanded.onNativeGlassPending(view)
+                    } else if (SystemUiIslandExpanded.isTracked(view) && !layers.containsKey(view)) {
+                        // Rapid two-island switch re-applies the identical expanded glass token
+                        // after an interrupted transition cleared the layer; re-arm upgrade!
+                        dirtyViews[view] = true
+                        SystemUiIslandExpanded.onNativeGlassPending(view)
                     }
                 }
             })
@@ -144,7 +149,9 @@ internal object SystemUiNativePathGlass {
                     if (!onMain() || writingMode || p.hasThrowable()) return
                     val view = p.thisObject as View
                     if (p.args[0] == BACKGROUND_MODE && SystemUiIslandExpanded.isTracked(view)) {
-                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
+                        // Defer upgrade to onPreDraw so updateBackgroundBg finishes Step 3
+                        // (setMiViewMaterialType(1) + setMiGlass) before we build PATH_MODE.
+                        SystemUiIslandExpanded.onNativeGlassPending(view)
                     }
                 }
             })
@@ -172,6 +179,7 @@ internal object SystemUiNativePathGlass {
         (contract?.getMode?.invoke(view) as? Int)?.toString() ?: "unknown"
 
     fun hasLayer(view: View) = layers.containsKey(view)
+    fun hasReadyLayer(view: View): Boolean = layers[view]?.hasDisplayLists() == true
     fun hasToken(view: View) = tokens.containsKey(view)
     fun isRectangularNativeBlur(view: View): Boolean {
         val api = contract ?: return false
@@ -212,7 +220,10 @@ internal object SystemUiNativePathGlass {
             return true
         }
         val mode = api.getMode.invoke(view) as Int
-        if (mode != BACKGROUND_MODE && !(mode == 0 && existing != null)) {
+        // Self-heal tracked expanded island views if an interrupted two-island switch left
+        // mode=0 without a layer while HyperOS still has mMaterialType == BIONICS (1) and a valid token.
+        val islandRecover = mode == 0 && existing == null && SystemUiIslandExpanded.isTracked(view)
+        if (mode != BACKGROUND_MODE && !(mode == 0 && existing != null) && !islandRecover) {
             clear(view)
             return false
         }
@@ -280,7 +291,7 @@ internal object SystemUiNativePathGlass {
         val layer = existing ?: Layer(api, api.getNode.invoke(view) as RenderNode, role(view))
         val source = sources[view]?.get()
         try {
-            layer.update(
+            val changed = layer.update(
                 rect,
                 radius,
                 bottomRadius,
@@ -300,6 +311,10 @@ internal object SystemUiNativePathGlass {
                 layer.host.get()?.let { owners[it] = layer }
                 view.invalidateOutline()
                 SystemUiGlass.sliderContainer(view)?.invalidateOutline()
+                view.invalidate()
+            } else if (changed) {
+                layer.host.get()?.let { owners[it] = layer }
+                view.invalidate()
             }
             if (mode == BACKGROUND_MODE) {
                 setMode(api, view, 0)
@@ -361,6 +376,8 @@ internal object SystemUiNativePathGlass {
         private var lastViewH = -1
         private var lastConfigGen = -1
 
+        fun hasDisplayLists(): Boolean = node.hasDisplayList() && glass.hasDisplayList()
+
         fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int,
             clipBoundsPath: Boolean): Boolean =
             viewW == lastViewW && viewH == lastViewH &&
@@ -383,7 +400,7 @@ internal object SystemUiNativePathGlass {
 
         fun update(rect: Rect, r: Float, bottom: Float, slider: Boolean, preserveRadiusExtent: Boolean,
             params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int, clipBoundsPath: Boolean = false,
-            viewW: Int = -1, viewH: Int = -1, configGen: Int = -1) {
+            viewW: Int = -1, viewH: Int = -1, configGen: Int = -1): Boolean {
             lastViewW = viewW
             lastViewH = viewH
             lastConfigGen = configGen
@@ -400,18 +417,22 @@ internal object SystemUiNativePathGlass {
             val compositeChanged = geometryChanged || !node.hasDisplayList()
             val rerecord = compositeChanged || !glass.hasDisplayList() ||
                 params[EDGE_WIDTH] != last?.get(EDGE_WIDTH) || params[EDGE_POWER] != last?.get(EDGE_POWER)
+            var mutated = rerecord
             if (last !== params) {
                 api.nodeToken.invoke(glass, params)
                 last = params
+                mutated = true
             }
             if (source.get() !== nextSource) {
                 api.nodeSource.invoke(glass, nextSource?.let { api.getNode.invoke(it) })
                 source = WeakReference(nextSource)
+                mutated = true
             }
             if (small != smallBlur || big != bigBlur) {
                 api.nodeBlur.invoke(glass, smallBlur, bigBlur)
                 small = smallBlur
                 big = bigBlur
+                mutated = true
             }
             if (rerecord) {
                 if (role == "media_panel_bg" && io.github.offlineglass.BuildConfig.DEBUG) mediaAtlasBuilds++
@@ -457,6 +478,7 @@ internal object SystemUiNativePathGlass {
                 preservesRadiusExtent = preserveRadiusExtent
                 clipBounds = clipBoundsPath
             }
+            return mutated
         }
     }
 }

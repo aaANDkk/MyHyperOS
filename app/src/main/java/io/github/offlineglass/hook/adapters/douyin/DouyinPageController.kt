@@ -70,6 +70,10 @@ internal class DouyinPageController(private val context: Context) {
         fun clear() { views.fill(null, 0, count); count = 0; cursor.view = null }
     }
     private val density = context.resources.displayMetrics.density
+    private var cachedActivityRef: WeakReference<Activity>? = null
+    private var lastNavFitSyncAt = 0L
+    private var lastComposerVisible = false
+    private var lastProfileActive = false
     private var currentRoot: ViewGroup? = null
     private var currentBarHeightPx = 0
     private val videoControlAnchors = java.util.WeakHashMap<View, Int>()
@@ -220,13 +224,21 @@ private val douyinAdvertisementCache = java.util.WeakHashMap<View, Pair<Long, Bo
         // A cached visible secondary profile owns its native layout. Keep the
         // cheap visibility check alive for immediate return animations, but
         // avoid rediscovering the entire profile grid on every draw.
-        if (otherProfilePageActive()) {
+        val now = SystemClock.uptimeMillis()
+        val profileActive = otherProfilePageActive()
+        if (profileActive) {
             fastForwardHint.restore()
-            context.findActivity()?.let { activity ->
-                DouyinCommentLayoutHooks.updateNavigationAppearance(activity, root)
+            if (!lastProfileActive || now - lastNavFitSyncAt >= DOUYIN_LAYOUT_ADJUST_INTERVAL_MS) {
+                lastProfileActive = true
+                lastNavFitSyncAt = now
+                cachedActivity()?.let { activity ->
+                    DouyinCommentLayoutHooks.updateNavigationAppearance(activity, root)
+                }
             }
             return
         }
+        val profileExited = lastProfileActive
+        lastProfileActive = false
 
         // Douyin may restore its navigation-bar inset while changing feed tabs.
 
@@ -235,17 +247,21 @@ private val douyinAdvertisementCache = java.util.WeakHashMap<View, Pair<Long, Bo
         // whether the liquid host itself is temporarily visible.
 
         val composerVisible = messageComposerVisible(root)
-        context.findActivity()?.let { activity ->
-            if (composerVisible) DouyinChatInsets.watch(activity)
-            GlassInstaller.setNavigationBarImmersion(activity, !requiresNativeNavigationFit(root, composerVisible))
-            DouyinCommentLayoutHooks.updateNavigationAppearance(activity, root)
+        if (profileExited || composerVisible != lastComposerVisible ||
+            now - lastNavFitSyncAt >= DOUYIN_LAYOUT_ADJUST_INTERVAL_MS
+        ) {
+            lastComposerVisible = composerVisible
+            lastNavFitSyncAt = now
+            cachedActivity()?.let { activity ->
+                if (composerVisible) DouyinChatInsets.watch(activity)
+                GlassInstaller.setNavigationBarImmersion(activity, !requiresNativeNavigationFit(root, composerVisible))
+                DouyinCommentLayoutHooks.updateNavigationAppearance(activity, root)
+            }
         }
         if (composerVisible) {
             fastForwardHint.restore()
             return
         }
-
-        val now = SystemClock.uptimeMillis()
 
         if (now - douyinLastLayoutAdjustAt < DOUYIN_LAYOUT_ADJUST_INTERVAL_MS) return
 
@@ -2698,6 +2714,11 @@ if (relatedHit && view.isAttachedToWindow) {
         return name
     }
 
+    private fun cachedActivity(): Activity? {
+        cachedActivityRef?.get()?.takeUnless(Activity::isDestroyed)?.let { return it }
+        return context.findActivity()?.also { cachedActivityRef = WeakReference(it) }
+    }
+
     private fun Context.findActivity(): Activity? {
         var current: Context? = this
         repeat(12) {
@@ -2711,8 +2732,8 @@ if (relatedHit && view.isAttachedToWindow) {
     }
 
     private companion object {
-        const val DOUYIN_LAYOUT_ADJUST_INTERVAL_MS = 32L
-        const val DOUYIN_LAYOUT_MAX_VIEWS = 8_192
+        const val DOUYIN_LAYOUT_ADJUST_INTERVAL_MS = 180L
+        const val DOUYIN_LAYOUT_MAX_VIEWS = 2_500
         const val DOUYIN_LAYOUT_MAX_DEPTH = 24
         const val DOUYIN_BOTTOM_SPACE_ID = "bottom_space"
         const val DOUYIN_FEED_PAGER_ID = "viewpager"

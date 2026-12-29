@@ -53,7 +53,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
             if (view.width > 0 && view.height > 0 && view.isShown) {
                 applyGeometry(view, this)
                 if (!SystemUiNativePathGlass.hasToken(view) ||
-                    (SystemUiNativePathGlass.hasLayer(view) && !SystemUiNativePathGlass.isRectangularNativeBlur(view))
+                    (SystemUiNativePathGlass.hasReadyLayer(view) && !SystemUiNativePathGlass.isRectangularNativeBlur(view))
                 ) {
                     detachPreDraw(view)
                 }
@@ -176,6 +176,56 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 })
             }
 
+            // Hook DynamicIslandExpandedView lifecycle methods (dedicated plugin class — zero global View cost)
+            // so rapid two-island switches that toggle visibility or swap fakeExpandedView -> expandedView
+            // always re-arm PATH_MODE + display list recording without turning transparent.
+            runCatching {
+                val expandedCls = loader.loadClass("miui.systemui.dynamicisland.window.content.DynamicIslandExpandedView")
+                val rearmHook = object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
+                        val view = p.thisObject as? View ?: return
+                        val surface = surfaces[view] ?: return
+                        if (!surface.active) return
+                        SystemUiNativePathGlass.markDirty(view)
+                        surface.attachPreDraw(view)
+                        if (view.isShown && view.width > 0 && view.height > 0) {
+                            applyGeometry(view, surface)
+                        }
+                    }
+                }
+                runCatching {
+                    val onVis = expandedCls.getDeclaredMethod(
+                        "onVisibilityChanged",
+                        View::class.java,
+                        Int::class.javaPrimitiveType!!,
+                    ).apply { isAccessible = true }
+                    handles += XposedBridge.hookMethod(onVis, object : XC_MethodHook() {
+                        override fun afterHookedMethod(p: MethodHookParam) {
+                            if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
+                            val view = p.thisObject as? View ?: return
+                            val surface = surfaces[view] ?: return
+                            if (!surface.active) return
+                            if (p.args[1] == View.VISIBLE || view.isShown) {
+                                SystemUiNativePathGlass.markDirty(view)
+                                surface.attachPreDraw(view)
+                                view.invalidate()
+                            }
+                        }
+                    })
+                }
+                expandedCls.declaredMethods.forEach { m ->
+                    val n = m.name
+                    if (n.startsWith("syncInterruptAnimWithSwitchFromFakeToReal") ||
+                        n.startsWith("detachFromInterruptedAnimWithSync") ||
+                        n.startsWith("setContentView")
+                    ) {
+                        m.isAccessible = true
+                        handles += XposedBridge.hookMethod(m, rearmHook)
+                    }
+                }
+            }
+
             // Disable MiShadow's circular interior punchout (`isClip = true`) on DynamicIslandBaseContentView
             // so the shadow flows seamlessly from the inner Glasmio G2 shoulder without leaving a 2-3px
             // unshadowed bright crescent sliver between Circle(R) and Glasmio(R).
@@ -230,6 +280,17 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
         restoreNativeOutline(view, surface)
     }
 
+    /**
+     * Called after setMiGlass / setMiViewBlurMode(1) so expanded island upgrades atomically
+     * on the next onPreDraw (after updateBackgroundBg finishes setting mMaterialType + token).
+     */
+    fun onNativeGlassPending(view: View) {
+        val surface = surfaces[view] ?: return
+        if (!surface.active) return
+        surface.attachPreDraw(view)
+        if (view.isAttachedToWindow) view.invalidate()
+    }
+
     /** Called after setMiGlass / setMiViewBlurMode(1) so expanded island upgrades cleanly without losing blur. */
     fun onNativeGlassStateChanged(view: View) {
         val surface = surfaces[view] ?: return
@@ -248,7 +309,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
             // Strict invariant: NEVER apply a Path outline while mode=1 rectangular blur is active,
             // or while the view is hidden / not yet laid out (which caused 1st expand after song
             // change or lock/unlock to drop all blur!).
-            if (SystemUiNativePathGlass.hasLayer(view) &&
+            if (SystemUiNativePathGlass.hasReadyLayer(view) &&
                 !SystemUiNativePathGlass.isRectangularNativeBlur(view) &&
                 view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0
             ) {

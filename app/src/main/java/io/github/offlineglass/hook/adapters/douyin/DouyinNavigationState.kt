@@ -102,35 +102,9 @@ internal class DouyinNavigationState(context: Context) : AppNavigationState {
     override fun forceNavigationBarImmersed(host: io.github.offlineglass.hook.GlassHostLayout) =
         !pageController.requiresNativeNavigationFit(host.rootView)
 
-    private var dwellSampleAt = -200L
-    private var sampledHomeChannel: String? = null
-    private var topBinding: DouyinTopBarBinding? = null
-    private var collapsePage: FeedCollapsePage? = null
-    private var gestureContent: java.lang.ref.WeakReference<View> = java.lang.ref.WeakReference(null)
+    override fun feedCollapsePage(host: GlassHostLayout): FeedCollapsePage? = null
 
-    override fun feedCollapsePage(host: GlassHostLayout): FeedCollapsePage? {
-        val root = host.rootView
-        if (!pageAllowsNavigation(root) || nativeFeedRowHidden) return null
-        val tab = host.adapterSelectedIndex
-        if (tab != 0) return collapsePage(tab, null)
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - dwellSampleAt >= 200L) {
-            dwellSampleAt = now
-            sampledHomeChannel = runCatching {
-                val binding = topBinding ?: DouyinTopBarBinding.shared(host.context.classLoader).also { topBinding = it }
-                binding.state()?.current
-            }.getOrNull() ?: sampledHomeChannel
-        }
-        return collapsePage(sampledHomeChannel ?: tab, host.config.douyinCollapseSeconds.coerceIn(15, 120) * 1_000L)
-    }
-
-    private fun collapsePage(key: Any, dwellMs: Long?): FeedCollapsePage {
-        val cached = collapsePage
-        if (cached?.key == key && cached.dwellMs == dwellMs) return cached
-        return FeedCollapsePage(key, dwellMs, collapseOnScroll = true).also { collapsePage = it }
-    }
-
-    override fun feedCollapseGestureScene(): View? = gestureContent.get()
+    override fun feedCollapseGestureScene(): View? = null
 
     override fun onHostFrame(host: View) {
         val panel = host as? GlassHostLayout ?: return
@@ -170,9 +144,6 @@ internal class DouyinNavigationState(context: Context) : AppNavigationState {
         if (chromeRoot.get() !== root) {
             chromeRoot = java.lang.ref.WeakReference(root)
             (host as? GlassHostLayout)?.let(pageController::bindMessageHandoff)
-            gestureContent = java.lang.ref.WeakReference(root.findViewById(android.R.id.content))
-            sampledHomeChannel = null
-            dwellSampleAt = -200L
             DouyinCommentLayoutHooks.markHome(root)
         }
         if (commentSheetVisible(root)) return

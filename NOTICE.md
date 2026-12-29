@@ -79,3 +79,7 @@ The Xiaohongshu navigation option uses [Glasmio 0.1.6](https://github.com/NEORUA
 Copyright 2026 NEORUAA, under [Apache-2.0](licenses/Apache-2.0.txt).
 See [upstream third-party notices](https://github.com/NEORUAA/Glasmio/blob/6a9b62003084610da966e41abafc511a29021710/THIRD_PARTY_NOTICES.md)
 for its dependencies and separate symbol asset terms. Demo fonts and wallpapers are not included.
+
+## HyperChanger third-party bottom navigation
+
+The 15 additional third-party bottom-navigation adaptations (`btm.m.liquidglass.*`: TIM, NetEase CloudMusic, Weibo, Apple Music, Reddit, Xiaomi Store, Xiaomi Wallet, Luckin Coffee, Tencent Meeting, DouShengSheng, Instagram, X, Pinterest, GitHub, CMB Bank) are adapted from [ColdP/HyperChanger](https://github.com/ColdP/HyperChanger), Copyright 2026 btm_m, licensed under AGPL-3.0-or-later. Upstream copyright and license headers are preserved in the adapted files.

@@ -76,6 +76,7 @@ object ModernSettingsBridge {
                     LocalSettings.applyFormalDefaultsOnce(app)
                     publish(LocalSettings.exportPreferences(app))
                     publishHyperModifier(com.aritxonly.myhypermodifier.HyperModifierSettingsStore.prefs(app))
+                    publishHyperChanger(btm.m.os4.systemuihook.HyperChangerSettingsStore.prefs(app))
                     publishAppLockR(io.github.offlineglass.hook.applockr.AppLockRSettingsStore.prefs(app))
                     publishSystemSettings(io.github.offlineglass.hook.settings.SystemSettingsStore.prefs(app))
                     publishThemeCrack(
@@ -205,5 +206,28 @@ object ModernSettingsBridge {
             check(edit.commit()) { "Theme crack settings commit failed" }
             Log.i("MyHyperOSModern", "theme_crack_settings published keys=${snapshot.size}")
         }.onFailure { Log.e("MyHyperOSModern", "theme_crack_settings publish failed", it) }
+    }
+
+    internal fun publishHyperChanger(prefs: SharedPreferences): Unit = synchronized(mirrorLock) {
+        val current = service ?: return
+        val snapshot = prefs.all
+        runCatching {
+            val remote = current.getRemotePreferences(
+                btm.m.os4.systemuihook.HyperChangerSettingsStore.PREFS_NAME,
+            )
+            val edit = remote.edit().clear()
+            snapshot.forEach { (key, value) ->
+                when (value) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            check(edit.commit()) { "HyperChanger remote settings commit failed" }
+            Log.i("MyHyperOSModern", "myhyperos_hc published keys=${snapshot.size}")
+        }.onFailure { Log.e("MyHyperOSModern", "myhyperos_hc publish failed", it) }
     }
 }

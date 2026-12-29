@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 40
-        versionName = "1.9.1"
+        versionCode = 41
+        versionName = "2.0.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -503,6 +503,7 @@ dependencies {
     // Canonical smoothed-corner geometry shared by View/Canvas and Compose.
     implementation("androidx.graphics:graphics-shapes:1.1.0")
     implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("io.github.kyant0:backdrop:2.0.0")
 
     // Navigation 3 owns the secondary-page back stack and predictive-back transition.
     implementation("androidx.navigation3:navigation3-runtime:1.1.4")

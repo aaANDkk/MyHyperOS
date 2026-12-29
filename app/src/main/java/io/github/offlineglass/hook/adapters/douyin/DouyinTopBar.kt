@@ -166,12 +166,20 @@ internal object DouyinTopBar {
         private var stopped = false
         private var active = false
         private var lastDiscover = 0L
+        private var cachedConfig: GlassConfig? = null
+        private var lastConfigReadAt = 0L
+        private var lastMeasuredTitles: List<String?>? = null
+        private var lastMeasuredDensity = 0f
+        private var lastMeasuredScaledDensity = 0f
         private val rowRect = Rect()
         private val contentPos = IntArray(2)
         private val rowPos = IntArray(2)
         private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+        }
+        private val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
         }
 
         fun start() {
@@ -183,9 +191,6 @@ internal object DouyinTopBar {
         private fun reportBinding(status: String) {
             if (status == lastBindingReport || bindingReports >= 12) return
             lastBindingReport = status; bindingReports++
-            val message = "time=${System.currentTimeMillis()} pid=${android.os.Process.myPid()} $status\n"
-            val file = java.io.File(row.context.getExternalFilesDir(null), "dy_topbar_native_order_status.txt")
-            Thread { runCatching { file.writeText(message) } }.start()
         }
 
         override fun onPreDraw(): Boolean {
@@ -204,7 +209,12 @@ internal object DouyinTopBar {
         }
 
         private fun update() {
-            val config = HookConfigReader.read(row.context, row.context.packageName)
+            val now = SystemClock.uptimeMillis()
+            val config = cachedConfig?.takeIf { now - lastConfigReadAt < 250L }
+                ?: HookConfigReader.read(row.context, row.context.packageName).also {
+                    cachedConfig = it
+                    lastConfigReadAt = now
+                }
             if (!config.enabled || !config.douyinTopBar) {
                 active = false; bindingReady = false
                 overlay.visibility = View.INVISIBLE; closeMenu(); restore(); return
@@ -219,7 +229,6 @@ internal object DouyinTopBar {
             if (!active) {
                 bindingReady = false; overlay.visibility = View.INVISIBLE; closeMenu(); return
             }
-            val now = SystemClock.uptimeMillis()
             if (binding == null) {
                 if (now-lastDiscover < 500L) return
                 lastDiscover = now
@@ -264,20 +273,25 @@ internal object DouyinTopBar {
                     }
                 }
                 android.util.Log.i("OfflineGlassDouyin", "top bar attached tabs=${tabs.map { it.text.text }}")
-                runCatching { java.io.File(row.context.getExternalFilesDir(null), "dy_topbar_binding_status.txt")
-                    .writeText("time=${System.currentTimeMillis()} tabs=${tabs.map { it.id }} pins=${DouyinTopTabMotion.PINS}\n") }
             }
             hosts[1].updateAdapterSlotCount(shown.size+1, selectedIndex())
             overlay.visibility = View.VISIBLE
             overlay.alpha = parentAlpha.coerceIn(0f, 1f)
             content.getLocationOnScreen(contentPos); row.getLocationOnScreen(rowPos)
-            val d = row.resources.displayMetrics.density
+            val dm = row.resources.displayMetrics
+            val d = dm.density
+            val sd = dm.scaledDensity
             val h = (row.height * .9f).roundToInt().coerceIn((32*d).roundToInt(), (48*d).roundToInt())
             val size = (h * .92f).roundToInt()
             val gap = (12*d).roundToInt()
             if (visual.moving()) visual = motion.frame(now)
-            channelSizing = channelMeasure.update(channelTitles,
-                d, 14f * row.resources.displayMetrics.scaledDensity)
+            if (channelSizing == null || lastMeasuredTitles !== channelTitles ||
+                lastMeasuredDensity != d || lastMeasuredScaledDensity != sd) {
+                channelSizing = channelMeasure.update(channelTitles, d, 14f * sd)
+                lastMeasuredTitles = channelTitles
+                lastMeasuredDensity = d
+                lastMeasuredScaledDensity = sd
+            }
             val pill = minOf((channelSizing?.desiredWidth ?: visual.slots()*42*d).roundToInt(),
                 content.width - 2*size - 4*gap).coerceAtLeast(h)
             val bottom = bottomHosts[row.rootView]?.get()
@@ -552,7 +566,7 @@ internal object DouyinTopBar {
                 val r = 7*d
                 when(kind) {
                     0 -> for (i in -1..1) canvas.drawLine(cx-r, cy+i*5*d, cx+r, cy+i*5*d, iconPaint)
-                    1 -> { val fill = Paint(iconPaint).apply { style = Paint.Style.FILL }; for(i in -1..1) canvas.drawCircle(cx+i*5*d, cy, 1.4f*d, fill) }
+                    1 -> { dotFillPaint.color = color; for(i in -1..1) canvas.drawCircle(cx+i*5*d, cy, 1.4f*d, dotFillPaint) }
                     2 -> { canvas.drawCircle(cx-1.5f*d, cy-1.5f*d, r*.85f, iconPaint); canvas.drawLine(cx+3*d, cy+3*d, cx+8*d, cy+8*d, iconPaint) }
                 }
             }
@@ -592,22 +606,13 @@ internal object DouyinTopBar {
                 if (role == 1) session.channelSizing?.toUniform(x, hostWidth, padding) ?: x else x
             override fun indicatorHorizontalGeometry(center: Float, width: Float) =
                 if (role == 1) session.indicatorGeometry() else null
-            private var probeFrames = 0
-            private var sources = ""
-            override fun beforeHostDraw(host: View, source: ViewGroup?): Boolean {
-                if (probeFrames < 30 && ++probeFrames == 30) {
-                    val panel = host as? GlassHostLayout
-                    val summary = "time=${System.currentTimeMillis()} role=$role live=${panel?.liveBackdropActiveForAdapter} " +
-                        "liquid=${panel?.config?.liquidGlassEnabled} capture=${panel?.config?.backdropCapture} solid=${panel?.config?.solidBarEnabled} sources=$sources\n"
-                    Thread { runCatching { java.io.File(host.context.getExternalFilesDir(null), "dy_topbar_scene_$role.txt").writeText(summary) } }.start()
-                }
-                return true
-            }
+            override fun beforeHostDraw(host: View, source: ViewGroup?): Boolean = true
             override val allowsSoftwareBackdropCapture = false
             override val backdropSceneViewsAreDescendants = true
             override fun resolveBackdropScene(host: View): View = session.content
+            private val sceneViewsScratch = ArrayList<View>(8)
             override fun backdropSceneViews(content: ViewGroup, hostIndex: Int): List<View> {
-                val result = ArrayList<View>()
+                sceneViewsScratch.clear()
                 // The native row has already been suppressed before these
                 // panels draw. Keep the native scene intact, exactly as the
                 // bottom bar does, instead of splitting every ancestor of the
@@ -616,10 +621,9 @@ internal object DouyinTopBar {
                 for (i in 0 until session.content.childCount) {
                     val v = session.content.getChildAt(i)
                     if (v !is GlassHostLayout && v !is AdapterOwnedOverlay &&
-                        v.visibility == View.VISIBLE && v.alpha > .001f && v.width > 0 && v.height > 0) result += v
+                        v.visibility == View.VISIBLE && v.alpha > .001f && v.width > 0 && v.height > 0) sceneViewsScratch += v
                 }
-                if (probeFrames < 30) sources = result.joinToString { "${it.javaClass.simpleName}:${it.width}x${it.height}" }
-                return result
+                return sceneViewsScratch
             }
             override fun requestVideoBackdrop(host: View, pageAllowed: Boolean) {
                 if (role == 1) session.videoSampler.request(host, pageAllowed && session.active, false)

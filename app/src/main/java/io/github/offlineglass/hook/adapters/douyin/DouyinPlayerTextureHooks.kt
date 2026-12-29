@@ -32,12 +32,18 @@ internal object DouyinPlayerTextureHooks {
     }
     private val geometryScratch = ThreadLocal.withInitial { GeometryScratch() }
     private var installed = false
-    private var nativeStatusWritten = false
     private var installedApk: String? = null
-    private var installStatus: File? = null
+    @Volatile private var captureFallbackEnabled = false
+    @Volatile private var captureFallbackChecked = false
+    private var lastDetailTextureAt = 0L
+    private var lastDetailTextureRoot = java.lang.ref.WeakReference<View>(null)
+    private var lastDetailTexture = java.lang.ref.WeakReference<TextureView>(null)
     fun prepare(context: Context) {
         installedApk = context.applicationInfo.sourceDir
-        installStatus = context.getExternalFilesDir(null)?.let { File(it, "dy_player_binding_install.txt") }
+        if (!captureFallbackChecked) {
+            captureFallbackEnabled = context.getExternalFilesDir(null)?.let { File(it, "dy_capture_fallback").exists() } == true
+            captureFallbackChecked = true
+        }
     }
     private val diagnostics = ArrayDeque<String>()
     private val scopedCalls = java.util.Collections.synchronizedMap(WeakHashMap<XC_MethodHook.MethodHookParam, Boolean>())
@@ -83,29 +89,16 @@ internal object DouyinPlayerTextureHooks {
                     p.args[1] = false // Native texture branch in both verified player factories.
                 }
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    val selected = selectedCalls.remove(p) == true
+                    selectedCalls.remove(p)
                     if (p.result == null) return
                     val output = runCatching { XposedHelpers.callMethod(p.result, "getView") as? View }.getOrNull() ?: return
                     val texture = output as? TextureView ?: return
                     synchronized(textures) { textures[texture] = true }
-                    Log.i("OfflineGlassDouyin", "native feed texture selected: ${texture.javaClass.name}")
-                    if (!nativeStatusWritten) {
-                        nativeStatusWritten = true
-                        val context = (p.args.firstOrNull() as? ViewGroup)?.context
-                        if (context != null) runCatching {
-                            File(context.getExternalFilesDir(null), "dy_native_binding_status.txt").writeText(
-                                "time=${System.currentTimeMillis()} factory=${factoryMethod.declaringClass.name}.${factoryMethod.name}\n" +
-                                "texture=${texture.javaClass.name} forced=$selected livePhotoOwners=$livePhotoOwners\n")
-                        }
-                    }
                 }
             })
             installed = true
-            runCatching { installStatus?.writeText("time=${System.currentTimeMillis()} pid=${android.os.Process.myPid()} installed=true factory=${factoryMethod.declaringClass.name}.${factoryMethod.name} entry=${binding.entry.name}\n") }
-
             Log.i("OfflineGlassDouyin", "native feed texture hooks installed")
         }.onFailure {
-            runCatching { installStatus?.writeText("time=${System.currentTimeMillis()} pid=${android.os.Process.myPid()} installed=false\n${it.stackTraceToString()}") }
             Log.w("OfflineGlassDouyin", "native texture unavailable; retain capture fallback", it)
         }
         // Feed obfuscation must not disable the independent live-player path.
@@ -169,7 +162,7 @@ internal object DouyinPlayerTextureHooks {
     }
 
     private fun eligible(context: Context, requireHomepage: Boolean = true): Boolean {
-        if (File(context.getExternalFilesDir(null), "dy_capture_fallback").exists()) return false
+        if (captureFallbackEnabled) return false
         if (!requireHomepage) return true
         var current = context
         repeat(12) {
@@ -255,6 +248,13 @@ internal object DouyinPlayerTextureHooks {
      */
     fun detailTexture(host: View): TextureView? {
         val decor = host.rootView
+        val now = android.os.SystemClock.uptimeMillis()
+        if (lastDetailTextureRoot.get() === decor && now - lastDetailTextureAt < 60L) {
+            val cached = lastDetailTexture.get()
+            if (cached == null || (cached.isAttachedToWindow && cached.isShown && cached.isAvailable)) {
+                return cached
+            }
+        }
         val scratch = geometryScratch.get()
         val bounds = scratch.visible
         decor.getLocationOnScreen(scratch.hostLocation)
@@ -278,6 +278,9 @@ internal object DouyinPlayerTextureHooks {
                 if (score > bestScore) { bestScore = score; best = candidate }
             }
         }
+        lastDetailTextureAt = now
+        lastDetailTextureRoot = java.lang.ref.WeakReference(decor)
+        lastDetailTexture = java.lang.ref.WeakReference(best)
         return best
     }
 

@@ -432,6 +432,8 @@ private fun MiuixHomeSubpage(page: ManagerHomeSubpage, padding: PaddingValues, s
             ManagerHomeSubpage.ACKNOWLEDGEMENTS -> {
                 item { MiuixAcknowledgementCard("big-dictator / LiquidTab（上游原项目）", "本模块 MyHyperOS 基于 LiquidTab v3.0.2（GNU GPL v3），保留其 Glasmio 连续曲率圆角算法、系统界面圆角内核/安全中心适配框架、UI 组件以及 YouTube / 闲鱼 / 美团底栏优化。点击查看上游项目。", PROJECT_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("AritxOnly / HyperModifier（上游致谢）", "感谢 AritxOnly 的 HyperModifier（GNU GPL v3），本模块合并了其 HyperGlassify 第三方应用悬浮底栏优化以及 4 项系统界面增强（锁屏 24 小时强制冒号、息屏时钟字重、锁屏快捷方式官方原生柔光玻璃、通知底部间距）。点击查看上游项目。", HYPERMODIFIER_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("ColdP / HyperChanger（上游致谢）", "感谢 ColdP (btm_m) 的 HyperChanger（AGPL-3.0-or-later），本模块引入了其 15 款扩展第三方应用底栏优化引擎（TIM、网易云音乐、微博、Apple Music、Reddit、小米商城、小米钱包、瑞幸咖啡、腾讯会议、抖省省、Instagram、X、Pinterest、GitHub、招商银行）。点击查看上游项目。", HYPERCHANGER_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("HowieHChen / XiaomiHelper（上游致谢）", "感谢 HowieHChen 的 XiaomiHelper（GNU GPL v3），本模块合并了其媒体通知与超级岛氛围光效及 HSV 12 色相桶优化取色算法。点击查看上游项目。", XIAOMIHELPER_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("1812z / APPLock-R（上游致谢）", "感谢 1812z 的 APPLock-R（及原作者 Mufanc / AppLock），本模块集成了其轻量级系统框架后台保活能力（拦截划卡与一键清理）。点击查看上游项目。", APPLOCKR_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("HyperOS 主题破解（上游致谢）", "主题破解的 hook 逻辑参考 HyperOS主题破解 与 FuckMiuiThemeManager（GNU GPL v3），并由 PersonalizeHyperTheme 继续维护。本模块仅合入行为实现，不打包其 APK 或 libdexkit.so。点击查看上游项目。", "https://github.com/tangjin2580/PersonalizeHyperTheme") }
                 item { GlasmioContributorCard(miuix = true) }
@@ -530,6 +532,8 @@ private fun MiuixApps(
                 AppLockRSettingsPage(padding)
             } else if (key.startsWith(HM_ROUTE_PREFIX)) {
                 HyperModifierAppDetailPage(key, padding, miuix = true)
+            } else if (key.startsWith(HC_ROUTE_PREFIX)) {
+                HyperChangerAppDetailPage(key, padding)
             } else {
                 val target = AppCatalog.uiTargets.firstOrNull { it.key == key.substringBefore('/') }
                 if (target != null) {
@@ -565,6 +569,9 @@ private fun MiuixAppList(
     insideHyperOs: Boolean = false,
 ) {
     val (hmPrefs, saveHmPrefs) = rememberHyperModifierPrefs()
+    val (hcRevision, bumpHcRevision) = rememberHyperChangerRevision()
+    val hcContext = androidx.compose.ui.platform.LocalContext.current
+    val hcPrefs = remember(hcContext) { btm.m.os4.systemuihook.HyperChangerSettingsStore.prefs(hcContext) }
     val (appLockRPrefs, saveAppLockRPrefs) = rememberAppLockRPrefs()
     val (sysSettingsPrefs, saveSysSettingsPrefs) = rememberSystemSettingsPrefs()
     val systemTargets = remember(query, settings.installedPackages, settings.language) {
@@ -580,6 +587,13 @@ private fun MiuixAppList(
     val hmGroups = remember(query, insideHyperOs) {
         if (insideHyperOs) emptyList()
         else hyperModifierAppEntries
+            .filter { query.isBlank() || it.displayName.contains(query, true) || it.packageName.contains(query, true) || it.category.contains(query, true) }
+            .groupBy { it.category }
+            .entries.toList()
+    }
+    val hcGroups = remember(query, insideHyperOs) {
+        if (insideHyperOs) emptyList()
+        else hyperChangerAppEntries
             .filter { query.isBlank() || it.displayName.contains(query, true) || it.packageName.contains(query, true) || it.category.contains(query, true) }
             .groupBy { it.category }
             .entries.toList()
@@ -700,6 +714,34 @@ private fun MiuixAppList(
                             )
                         },
                         onClick = { onEntryTargetChange(HM_ROUTE_PREFIX + entry.packageName) },
+                    )
+                }
+            }
+        }
+        for ((category, entries) in hcGroups) {
+            item(key = "header_hc_$category") { HmSectionTitle(miuix = true, "$category（HyperChanger 引擎）") }
+            items(entries, key = { "hc_" + it.packageName }) { entry ->
+                val hcChecked = remember(hcRevision, entry.packageName) {
+                    btm.m.os4.systemuihook.HyperChangerSettingsStore.isEnabled(hcPrefs, entry.packageName)
+                }
+                Card(Modifier.fillMaxWidth(), allowTilt = false) {
+                    ArrowPreference(
+                        title = entry.displayName,
+                        summary = entry.packageName,
+                        startAction = {
+                            val shift = if (LocalDemoScene.current != null) appIconInset - 16.dp else 0.dp
+                            AppIcon(entry.packageName, entry.displayName, Modifier.offset(x = shift).padding(end = 8.dp))
+                        },
+                        endActions = {
+                            ManagerStyleSwitch(
+                                checked = hcChecked,
+                                onCheckedChange = {
+                                    btm.m.os4.systemuihook.HyperChangerSettingsStore.setEnabled(hcContext, entry.packageName, it)
+                                    bumpHcRevision()
+                                },
+                            )
+                        },
+                        onClick = { onEntryTargetChange(HC_ROUTE_PREFIX + entry.packageName) },
                     )
                 }
             }

@@ -41,6 +41,9 @@ class ModernHookEntry : XposedModule() {
             com.aritxonly.myhypermodifier.HyperModifierEntry.onPackageLoaded(this, param)
         }.onFailure { XposedBridge.log("MyHyperOS HyperModifier early hook failed: $it") }
         runCatching {
+            btm.m.os4.systemuihook.HyperChangerEntry.onPackageLoaded(this, param)
+        }.onFailure { XposedBridge.log("MyHyperOS HyperChanger early hook failed: $it") }
+        runCatching {
             io.github.offlineglass.hook.themecrack.ThemeCrackHook.installForPackage(
                 this,
                 param.packageName,

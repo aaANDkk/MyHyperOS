@@ -61,6 +61,12 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
         )
         InfoLinkCard(
             miuix,
+            "上游项目 · HyperChanger (GitHub)",
+            "感谢 ColdP (btm_m) 的 HyperChanger 开源项目（AGPL-3.0-or-later）：扩展 15 款第三方应用底部导航栏引擎（TIM、网易云音乐、微博、Apple Music、Reddit、小米商城、小米钱包、瑞幸咖啡、腾讯会议、抖省省、Instagram、X、Pinterest、GitHub、招商银行）。",
+            { uriHandler.openUri(HYPERCHANGER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
             "MyHyperOS · GitHub",
             "融合 LiquidTab 与 HyperModifier 精简定制的个人 HyperOS 美化模块，保持干净与官方原生材质。",
             { uriHandler.openUri(MYHYPEROS_GITHUB_URL) },

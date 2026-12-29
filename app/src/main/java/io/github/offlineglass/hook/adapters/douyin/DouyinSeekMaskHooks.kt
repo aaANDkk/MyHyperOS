@@ -1,6 +1,7 @@
 package io.github.offlineglass.hook.adapters.douyin
 
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewStub
@@ -15,7 +16,7 @@ internal object DouyinSeekMaskHooks {
     private val masks = WeakHashMap<View, Boolean>()
     private var reported = false
 
-    private fun matches(view: View, background: Drawable?): Boolean {
+    internal fun matchesSeek(view: View, background: Drawable?): Boolean {
         if (masks.containsKey(view)) return true
         if (!DouyinBottomMaskShape.matches(view, background, live = false)) return false
         val parent = view.parent as? ViewGroup ?: return false
@@ -40,29 +41,22 @@ internal object DouyinSeekMaskHooks {
         return false
     }
 
-    fun install() {
+    /** View-level hooks are consolidated in DouyinLiveMaskHooks to halve global View hook overhead. */
+    fun installViewStubOnly() {
         if (installed) return
         installed = true
         XposedBridge.hookAllMethods(ViewStub::class.java, "inflate", object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
                 val view = p.result as? View ?: return
-                if (matches(view, view.background)) view.background = null
+                if (view.javaClass != View::class.java) return
+                val bg = view.background as? GradientDrawable ?: return
+                if (matchesSeek(view, bg)) view.background = null
             }
         })
-        XposedBridge.hookAllMethods(View::class.java, "onAttachedToWindow", object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                val view = p.thisObject as? View ?: return
-                if (view.background != null && matches(view, view.background)) view.background = null
-            }
-        })
-        val guard = object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                val background = p.args.firstOrNull() as? Drawable ?: return
-                val view = p.thisObject as? View ?: return
-                if (matches(view, background)) p.args[0] = null
-            }
-        }
-        XposedBridge.hookAllMethods(View::class.java, "setBackground", guard)
-        XposedBridge.hookAllMethods(View::class.java, "setBackgroundDrawable", guard)
+    }
+
+    fun install() {
+        DouyinLiveMaskHooks.install()
+        installViewStubOnly()
     }
 }

@@ -79,9 +79,17 @@ internal class DouyinVideoSampler(
     private data class CaptureApi(
         val capture: Class<*>, val builder: Class<*>,
         val baseBuilder: Class<*>, val listener: Class<*>,
+        @Volatile var getHardwareBuffer: java.lang.reflect.Method? = null,
+        @Volatile var getColorSpace: java.lang.reflect.Method? = null,
     )
     // Accessed only on the capture worker.
     private var captureApi: CaptureApi? = null
+    // Reused UI-thread scratch arrays to avoid per-frame IntArray / Pair allocations.
+    private val hostLocScratch = IntArray(2)
+    private val surfaceLocScratch = IntArray(2)
+    private val probeLocScratch = IntArray(2)
+    private var stackViews = arrayOfNulls<View>(128)
+    private var stackDepths = IntArray(128)
 
     fun request(host: View, allowed: Boolean, samplingBlocked: Boolean) {
         DouyinPlayerTextureHooks.drainDiagnostics(log)
@@ -98,7 +106,7 @@ internal class DouyinVideoSampler(
 
     private fun findDouyinVideoSurfaceView(root: ViewGroup): SurfaceView? {
         val host = currentHost ?: return null
-        val hostLeft = IntArray(2).also(host::getLocationInWindow)
+        val hostLeft = hostLocScratch.also(host::getLocationInWindow)
         val hostRight = hostLeft[0] + host.width
         val hostBottom = hostLeft[1] + host.height
         val hostArea = host.width.toLong() * host.height.toLong()
@@ -124,8 +132,10 @@ internal class DouyinVideoSampler(
 
         lastDouyinVideoScanAt = now
         val minUsableArea = hostArea / 6
-        val stack = ArrayDeque<Pair<View, Int>>()
-        stack += root to 0
+        var stackCount = 0
+        stackViews[0] = root
+        stackDepths[0] = 0
+        stackCount = 1
         var visited = 0
         val found = ArrayList<SurfaceView>(8)
         var bestAreaSurface: SurfaceView? = null
@@ -136,8 +146,11 @@ internal class DouyinVideoSampler(
         var invalidSurfaceCount = 0
         var smallSurfaceCount = 0
         var textureCount = 0
-        while (stack.isNotEmpty() && visited++ < DOUYIN_VIDEO_FIND_MAX_VIEWS) {
-            val (view, depth) = stack.removeLast()
+        while (stackCount > 0 && visited++ < DOUYIN_VIDEO_FIND_MAX_VIEWS) {
+            stackCount--
+            val view = stackViews[stackCount]!!
+            val depth = stackDepths[stackCount]
+            stackViews[stackCount] = null
             if (view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) continue
             if (view is SurfaceView) {
                 surfaceCount++
@@ -157,19 +170,6 @@ internal class DouyinVideoSampler(
                 }
             } else if (view is TextureView && view.surfaceTexture != null) {
                 textureCount++
-                if (now - lastDouyinVideoFindDiagAt >= 3000L) {
-                    val pos = IntArray(2).also(view::getLocationInWindow)
-                    var ancestor: View? = view
-                    val chain = ArrayList<String>()
-                    repeat(8) {
-                        ancestor?.let { a ->
-                            val id = runCatching { a.resources.getResourceEntryName(a.id) }.getOrDefault("-")
-                            chain += "${a.javaClass.simpleName}/$id"
-                            ancestor = a.parent as? View
-                        }
-                    }
-                    douyinVideoDiag("texture-probe ${view.width}x${view.height} at=${pos[0]},${pos[1]} available=${view.isAvailable} chain=$chain")
-                }
                 val area = view.width.toLong() * view.height.toLong()
                 if (area >= minUsableArea && area > bestTextureArea) {
                     bestTexture = view
@@ -177,9 +177,20 @@ internal class DouyinVideoSampler(
                 }
             }
             if (view is ViewGroup && depth < DOUYIN_VIDEO_FIND_MAX_DEPTH) {
-                for (i in 0 until view.childCount) stack += view.getChildAt(i) to (depth + 1)
+                val childCount = view.childCount
+                if (stackCount + childCount > stackViews.size) {
+                    val newCap = maxOf(stackViews.size * 2, stackCount + childCount)
+                    stackViews = stackViews.copyOf(newCap)
+                    stackDepths = stackDepths.copyOf(newCap)
+                }
+                for (i in 0 until childCount) {
+                    stackViews[stackCount] = view.getChildAt(i)
+                    stackDepths[stackCount] = depth + 1
+                    stackCount++
+                }
             }
         }
+        if (stackCount > 0) stackViews.fill(null, 0, stackCount)
 
         // Rank by overlap with this host's window rect first (the glass must
         // blur pixels directly behind the bar), then by total area. A surface
@@ -188,7 +199,7 @@ internal class DouyinVideoSampler(
         if (found.isNotEmpty()) {
             val ranked = found.sortedWith(
                 compareByDescending<SurfaceView> { surface ->
-                    val loc = IntArray(2).also(surface::getLocationInWindow)
+                    val loc = probeLocScratch.also(surface::getLocationInWindow)
                     overlapsDouyinHost(
                         loc[0], loc[1], loc[0] + surface.width, loc[1] + surface.height,
                         hostLeft[0], hostLeft[1], hostRight, hostBottom,
@@ -471,11 +482,15 @@ internal class DouyinVideoSampler(
         val control = runCatching { surfaceView.surfaceControl }.getOrNull()
             ?.takeIf { it.isValid } ?: return false
         // Snapshot geometry on the UI thread, publish it atomically with its frame.
-        val location = IntArray(2).also(surfaceView::getLocationInWindow)
+        surfaceView.getLocationInWindow(surfaceLocScratch)
+        val locX = surfaceLocScratch[0]
+        val locY = surfaceLocScratch[1]
         val sourceWidth = surfaceView.width
         val sourceHeight = surfaceView.height
         val host = currentHost ?: return false
-        val hostLocation = IntArray(2).also(host::getLocationInWindow)
+        host.getLocationInWindow(hostLocScratch)
+        val hostX = hostLocScratch[0]
+        val hostY = hostLocScratch[1]
         // Use exactly the static renderer's blur margin. Reading the host's
         // existing config needs no app-specific changes to the shared renderer.
         val density = context.resources.displayMetrics.density
@@ -483,10 +498,10 @@ internal class DouyinVideoSampler(
             density * DouyinAdapter.secondaryBlurScale
         val padding = kotlin.math.ceil(NativeBackdropBlur.padding(radius, 24f * density)).toInt() + 2
         val crop = Rect(
-            maxOf(0, hostLocation[0] - padding - location[0]),
-            maxOf(0, hostLocation[1] - padding - location[1]),
-            minOf(sourceWidth, hostLocation[0] + host.width + padding - location[0]),
-            minOf(sourceHeight, hostLocation[1] + host.height + padding - location[1]),
+            maxOf(0, hostX - padding - locX),
+            maxOf(0, hostY - padding - locY),
+            minOf(sourceWidth, hostX + host.width + padding - locX),
+            minOf(sourceHeight, hostY + host.height + padding - locY),
         )
         if (crop.isEmpty) {
             // A letterboxed video may not cover the bar at all. The ordinary
@@ -536,11 +551,13 @@ internal class DouyinVideoSampler(
                 val consumer = java.util.function.ObjIntConsumer<Any> { capture, status ->
                     var failure: String? = null
                     val frame = if (status == 0 && capture != null) runCatching {
-                        val hb = capture.javaClass.getMethod("getHardwareBuffer")
-                            .invoke(capture) as android.hardware.HardwareBuffer
+                        val hbMethod = api.getHardwareBuffer ?: capture.javaClass.getMethod("getHardwareBuffer")
+                            .also { api.getHardwareBuffer = it }
+                        val hb = hbMethod.invoke(capture) as android.hardware.HardwareBuffer
                         try {
-                            val cs = capture.javaClass.getMethod("getColorSpace")
-                                .invoke(capture) as? android.graphics.ColorSpace
+                            val csMethod = api.getColorSpace ?: capture.javaClass.getMethod("getColorSpace")
+                                .also { api.getColorSpace = it }
+                            val cs = csMethod.invoke(capture) as? android.graphics.ColorSpace
                             Bitmap.wrapHardwareBuffer(hb, cs)
                                 ?: error("wrapHardwareBuffer failed")
                         } finally {
@@ -562,8 +579,8 @@ internal class DouyinVideoSampler(
                         ) {
                             val previous = backdrop
                             backdrop = frame
-                            douyinVideoSurfaceLeft = location[0] + crop.left
-                            douyinVideoSurfaceTop = location[1] + crop.top
+                            douyinVideoSurfaceLeft = locX + crop.left
+                            douyinVideoSurfaceTop = locY + crop.top
                             douyinVideoSurfaceWidth = crop.width()
                             douyinVideoSurfaceHeight = crop.height()
                             douyinCopySuccessEpoch++
@@ -728,12 +745,12 @@ internal class DouyinVideoSampler(
     private fun douyinVideoDiag(message: String) = log(message)
 
     private companion object {
-        const val DOUYIN_VIDEO_COPY_INTERVAL_MS = 8L
-        const val DOUYIN_VIDEO_CAPTURE_SCALE = 1f
+        const val DOUYIN_VIDEO_COPY_INTERVAL_MS = 33L
+        const val DOUYIN_VIDEO_CAPTURE_SCALE = 0.5f
         const val DOUYIN_VIDEO_COPY_TIMEOUT_MS = 250L
-        const val DOUYIN_VIDEO_FIND_INTERVAL_MS = 200L
+        const val DOUYIN_VIDEO_FIND_INTERVAL_MS = 600L
         const val DOUYIN_VIDEO_PROBE_MAX = 4
-        const val DOUYIN_VIDEO_FIND_MAX_VIEWS = 40_000
+        const val DOUYIN_VIDEO_FIND_MAX_VIEWS = 4_000
         const val DOUYIN_VIDEO_FIND_MAX_DEPTH = 48
         const val CAPTURE_DOWNSCALE = 2f
     }
