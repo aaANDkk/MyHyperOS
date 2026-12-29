@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Looper
 import android.view.View
+import android.view.ViewOutlineProvider
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
@@ -224,6 +225,25 @@ internal object SystemUiNativePathGlass {
             clear(view)
             return false
         }
+        // Secondary panel animators (e.g. MediaPanelAnimator.frameCallback) resize media_panel_bg
+        // via View.setLeftTopRightBottom() directly without updating GradientDrawable.bounds until
+        // drawBackground() runs. Sync stale background bounds before querying ViewOutlineProvider.BACKGROUND
+        // so the PATH_MODE normal atlas and RenderNode outline track the live shrinking/expanding rect
+        // every frame instead of staying frozen at the expanded size until landing.
+        var syncedBgBounds = false
+        if (view.outlineProvider === ViewOutlineProvider.BACKGROUND &&
+            !SystemUiGlass.isNotificationBackground(view) &&
+            view.width > 0 && view.height > 0
+        ) {
+            val bg = view.background
+            if (bg != null) {
+                val b = bg.bounds
+                if (b.left != 0 || b.top != 0 || b.right != view.width || b.bottom != view.height) {
+                    bg.setBounds(0, 0, view.width, view.height)
+                    syncedBgBounds = true
+                }
+            }
+        }
         outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
         var nativeRadius = outline.radius
@@ -301,6 +321,9 @@ internal object SystemUiNativePathGlass {
                 layer.host.get()?.let { owners[it] = layer }
                 view.invalidateOutline()
                 SystemUiGlass.sliderContainer(view)?.invalidateOutline()
+            } else if (syncedBgBounds) {
+                view.invalidateOutline()
+                view.invalidate()
             }
             if (mode == BACKGROUND_MODE) {
                 setMode(api, view, 0)
