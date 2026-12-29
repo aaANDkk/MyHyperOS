@@ -368,7 +368,7 @@ internal object SystemUiNativePathGlass {
     private class Layer(private val api: Contract, hostNode: RenderNode, val role: String) {
         val host = WeakReference(hostNode)
         val node = RenderNode("LiquidTab native glass composite")
-        private val glass = RenderNode("LiquidTab native path glass")
+        private var glass = createGlassNode()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edgeCoverage = SystemUiEdgeCoverage(paddedMaterial = true)
         private var last: FloatArray? = null
@@ -384,8 +384,16 @@ internal object SystemUiNativePathGlass {
         private var big = -1
         private var lastViewW = -1
         private var lastViewH = -1
+        private var lastGlassW = -1
+        private var lastGlassH = -1
         private var lastConfigGen = -1
         private var lastProviderGen = -1L
+
+        private fun createGlassNode(): RenderNode = RenderNode("LiquidTab native path glass").also {
+            api.setMaterial.invoke(it, BIONICS)
+            api.setNodeMode.invoke(it, PATH_MODE)
+            api.setSurface.invoke(it, PATH_SURFACE)
+        }
 
         fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int,
             providerGen: Long, clipBoundsPath: Boolean): Boolean =
@@ -396,9 +404,6 @@ internal object SystemUiNativePathGlass {
                 node.hasDisplayList() && glass.hasDisplayList()
 
         init {
-            api.setMaterial.invoke(glass, BIONICS)
-            api.setNodeMode.invoke(glass, PATH_MODE)
-            api.setSurface.invoke(glass, PATH_SURFACE)
             api.useGlassPaint.invoke(paint, true)
             api.maxAtlas.invoke(paint, ATLAS_LIMIT, ATLAS_LIMIT)
         }
@@ -425,7 +430,21 @@ internal object SystemUiNativePathGlass {
             val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
             val glassWidth = width + 2 * padX
             val glassHeight = height + 2 * padY
-            val compositeChanged = geometryChanged || !node.hasDisplayList()
+            // HyperOS HWUI MiDrawGlassPath (PATH_MODE=3) caches the GPU normal-map atlas texture
+            // per RenderNode. Reusing the expanded RenderNode while shrinking (e.g. media_panel_bg)
+            // leaves the atlas shifted relative to the compact card until swap. Recreate only when
+            // (glassWidth, glassHeight) actually changes (0 cost on steady/static cards) and rebind
+            // the shared blur container onto the fresh node immediately.
+            val recreated = geometryChanged && lastGlassW > 0 && (glassWidth != lastGlassW || glassHeight != lastGlassH)
+            if (recreated) {
+                glass.discardDisplayList()
+                glass = createGlassNode()
+                last = null
+                source.clear()
+                small = -1
+                big = -1
+            }
+            val compositeChanged = geometryChanged || recreated || !node.hasDisplayList()
             val rerecord = compositeChanged || !glass.hasDisplayList() ||
                 params[EDGE_WIDTH] != last?.get(EDGE_WIDTH) || params[EDGE_POWER] != last?.get(EDGE_POWER)
             if (last !== params) {
@@ -452,7 +471,7 @@ internal object SystemUiNativePathGlass {
                         setScale(glassWidth.toFloat() / width, glassHeight.toFloat() / height)
                     }, it)
                 }
-                if (geometryChanged) {
+                if (geometryChanged || recreated) {
                     glass.setPosition(-padX, -padY, width + padX, height + padY)
                     api.nodeClip.invoke(glass, -SAMPLE_PADDING, -SAMPLE_PADDING,
                         glassWidth + SAMPLE_PADDING, glassHeight + SAMPLE_PADDING)
@@ -485,6 +504,8 @@ internal object SystemUiNativePathGlass {
                 sliderCurve = slider
                 preservesRadiusExtent = preserveRadiusExtent
                 clipBounds = clipBoundsPath
+                lastGlassW = glassWidth
+                lastGlassH = glassHeight
             }
             return sourceChanged
         }
