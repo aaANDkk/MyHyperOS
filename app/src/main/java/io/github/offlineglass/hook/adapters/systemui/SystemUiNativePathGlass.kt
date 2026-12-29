@@ -129,6 +129,12 @@ internal object SystemUiNativePathGlass {
                     if (p.args[0] != BACKGROUND_MODE) {
                         if (layers.containsKey(view)) drop(view)
                     } else {
+                        // On expanded Super Island views, song changes or screen lock/unlock re-enable
+                        // mode=1 while the view is hidden. Drop any stale PATH_MODE layer immediately
+                        // so applyGeometry never stamps a Path outline onto a mode=1 view!
+                        if (SystemUiIslandExpanded.isTracked(view) && layers.containsKey(view)) {
+                            drop(view)
+                        }
                         dirtyViews[view] = true
                         SystemUiIslandExpanded.onBeforeRectangularBlur(view)
                     }
@@ -169,7 +175,6 @@ internal object SystemUiNativePathGlass {
     fun hasToken(view: View) = tokens.containsKey(view)
     fun isRectangularNativeBlur(view: View): Boolean {
         val api = contract ?: return false
-        if (layers.containsKey(view)) return false
         return runCatching { (api.getMode.invoke(view) as? Int) == BACKGROUND_MODE }.getOrDefault(false)
     }
 

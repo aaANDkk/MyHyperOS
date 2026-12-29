@@ -52,7 +52,9 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
             }
             if (view.width > 0 && view.height > 0 && view.isShown) {
                 applyGeometry(view, this)
-                if (!SystemUiNativePathGlass.hasToken(view) || SystemUiNativePathGlass.hasLayer(view)) {
+                if (!SystemUiNativePathGlass.hasToken(view) ||
+                    (SystemUiNativePathGlass.hasLayer(view) && !SystemUiNativePathGlass.isRectangularNativeBlur(view))
+                ) {
                     detachPreDraw(view)
                 }
             }
@@ -206,6 +208,8 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
     // Native material mode never swaps out HyperOS 4's backdrop renderer.
     fun active(view: View) = false
 
+    fun isTracked(view: View): Boolean = surfaces.containsKey(view)
+
     private fun restoreNativeOutline(view: View, surface: Surface) {
         if (view.outlineProvider === surface.glasmioOutline && surface.nativeOutline != null) {
             view.outlineProvider = surface.nativeOutline
@@ -241,7 +245,13 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                     SystemUiNativePathGlass.update(view, radiusOverride = radius, clipBoundsPath = true)
                 }
             }
-            if (SystemUiNativePathGlass.hasLayer(view)) {
+            // Strict invariant: NEVER apply a Path outline while mode=1 rectangular blur is active,
+            // or while the view is hidden / not yet laid out (which caused 1st expand after song
+            // change or lock/unlock to drop all blur!).
+            if (SystemUiNativePathGlass.hasLayer(view) &&
+                !SystemUiNativePathGlass.isRectangularNativeBlur(view) &&
+                view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0
+            ) {
                 if (view.outlineProvider !== surface.glasmioOutline) {
                     if (view.outlineProvider != null) surface.nativeOutline = view.outlineProvider
                     view.outlineProvider = surface.glasmioOutline

@@ -122,20 +122,29 @@ internal class AmbientLightDrawable(
     }
 
     fun setGradientColor(color: Int, skipAnim: Boolean = false) {
-        if (targetColor == color) return
+        if (targetColor == color && targetGradientColors.contentEquals(createRelatedColors(color))) return
+        setGradientColors(color, createRelatedColors(color), skipAnim)
+    }
+
+    fun setGradientColors(seedColor: Int, palette: IntArray, skipAnim: Boolean = false) {
+        if (palette.size < COLOR_COUNT) return
+        if (targetColor == seedColor &&
+            targetGradientColors[0] == palette[0] &&
+            targetGradientColors[1] == palette[1] &&
+            targetGradientColors[2] == palette[2]
+        ) return
         val hostView = callback as? View
         val shouldSnap = !useAnim || skipAnim || hostView == null || !hostView.isShown || !hostView.isAttachedToWindow
-        val nextColors = createRelatedColors(color)
         if (shouldSnap) {
-            nextColors.copyInto(sourceGradientColors)
-            nextColors.copyInto(currentGradientColors)
-            nextColors.copyInto(targetGradientColors)
-            targetColor = color
+            palette.copyInto(sourceGradientColors, 0, 0, COLOR_COUNT)
+            palette.copyInto(currentGradientColors, 0, 0, COLOR_COUNT)
+            palette.copyInto(targetGradientColors, 0, 0, COLOR_COUNT)
+            targetColor = seedColor
             colorState = AnimState.DONE
         } else {
             currentGradientColors.copyInto(sourceGradientColors)
-            nextColors.copyInto(targetGradientColors)
-            targetColor = color
+            palette.copyInto(targetGradientColors, 0, 0, COLOR_COUNT)
+            targetColor = seedColor
             colorState = AnimState.STARTING
         }
         colorsDirty = true

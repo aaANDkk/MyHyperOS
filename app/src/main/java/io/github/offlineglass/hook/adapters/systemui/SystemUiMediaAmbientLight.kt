@@ -181,6 +181,12 @@ internal object SystemUiMediaAmbientLight {
             clzMiPalette?.getMethod("getMainColorHCT", Bitmap::class.java)
         }.getOrNull()
     }
+    private val metGetPaletteColor by lazy {
+        runCatching {
+            val i = Int::class.javaPrimitiveType
+            clzMiPalette?.getMethod("getPaletteColor", i, i, i)
+        }.getOrNull()
+    }
     private val metDrawable2Bitmap by lazy {
         runCatching {
             loadClass("com.miui.utils.DrawableUtils")?.getMethod(
@@ -718,34 +724,50 @@ internal object SystemUiMediaAmbientLight {
         player.packageName = pkg
         player.artwork = artwork
         worker.execute {
-            val color = runCatching {
+            val pair = runCatching {
                 if (useOptimized) {
-                    getCachedArtworkAmbientColor(context, artwork)
+                    val c = getCachedArtworkAmbientColor(context, artwork)
                         ?: fallbackDrawable?.let(::extractArtworkAmbientColor)
                         ?: runCatching {
                             extractArtworkAmbientColor(context.packageManager.getApplicationIcon(pkg))
                         }.getOrNull()
                         ?: Color.TRANSPARENT
+                    c to AmbientLightDrawable.createRelatedColors(c)
                 } else {
                     val drawable = artwork?.let { runCatching { it.loadDrawable(context) }.getOrNull() }
                         ?: fallbackDrawable
                         ?: runCatching { metAcquireAppIcon?.invoke(null, context, media) as? Drawable }.getOrNull()
-                    drawable?.let(::getMainColorHCT)
+                    val nativeMain = drawable?.let(::getMainColorHCT)
                         ?: drawable?.let(::extractArtworkAmbientColor)
                         ?: Color.TRANSPARENT
+                    // Match native Super Island MiPalette 3-color palette when color optimization is OFF.
+                    val nativePalette = buildNativeMiPalette(nativeMain)
+                        ?: AmbientLightDrawable.createRelatedColors(nativeMain)
+                    nativeMain to nativePalette
                 }
             }.onFailure {
                 XposedBridge.log("MyHyperOS ambient color extraction failed: $it")
-            }.getOrDefault(Color.TRANSPARENT)
+            }.getOrDefault(Color.TRANSPARENT to AmbientLightDrawable.createRelatedColors(Color.TRANSPARENT))
 
             main.post {
                 if (!player.accepts(token) || player !in players) return@post
                 player.main?.let { bg ->
-                    bg.drawable?.setGradientColor(color, bg.overlay.get()?.isShown != true)
+                    bg.drawable?.setGradientColors(pair.first, pair.second, bg.overlay.get()?.isShown != true)
                 }
                 player.updatePlayback()
             }
         }
+    }
+
+    private fun buildNativeMiPalette(mainColor: Int): IntArray? {
+        if (mainColor == Color.TRANSPARENT) return null
+        val fn = metGetPaletteColor ?: return null
+        return runCatching {
+            val c0 = fn.invoke(null, mainColor, 40, 12) as? Int ?: return@runCatching null
+            val c1 = fn.invoke(null, mainColor, 40, 10) as? Int ?: return@runCatching null
+            val c2 = fn.invoke(null, mainColor, 60, 12) as? Int ?: return@runCatching null
+            intArrayOf(c0, c1, c2)
+        }.getOrNull()
     }
 
     private fun getMainColorHCT(drawable: Drawable): Int? = runCatching {
