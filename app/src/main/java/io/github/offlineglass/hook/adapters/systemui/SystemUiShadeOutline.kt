@@ -7,7 +7,6 @@ import android.graphics.RectF
 import android.graphics.RenderNode
 import android.os.Looper
 import android.view.View
-import android.view.ViewOutlineProvider
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
@@ -75,16 +74,6 @@ internal object SystemUiShadeOutline {
                         return
                     }
                     if (!source.getRect(binding.rect) || binding.rect.isEmpty) return
-                    // Read-only local rect sync for media_panel_bg during setLeftTopRightBottom();
-                    // never mutate Drawable.setBounds() inside RenderNode.setOutline().
-                    if (host === surface && SystemUiGlass.preservesNativeRadius(surface) &&
-                        host.outlineProvider === ViewOutlineProvider.BACKGROUND &&
-                        host.width > 0 && host.height > 0 &&
-                        binding.rect.left == 0 && binding.rect.top == 0 &&
-                        (binding.rect.right != host.width || binding.rect.bottom != host.height)
-                    ) {
-                        binding.rect.set(0, 0, host.width, host.height)
-                    }
                     // Notify NativePathGlass whenever native outline geometry changes.
                     SystemUiNativePathGlass.markDirty(surface)
                     // This is the size published by the notification-group animator,

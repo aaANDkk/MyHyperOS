@@ -158,84 +158,54 @@ internal object SystemUiPanels {
                     }
                 }
             }))
-            // In Bionics mode SecondaryPanelControllerBase.getDisallowApplyBlur() already returns
-            // true (secondaryBlurProvider blurRatio is always 0), yet updateBlurBg() still leaves
-            // secondaryBlurProvider VISIBLE with PassWindowBlur=false + MiBackgroundBlurMode=1.
-            // On unlocked Control Center (shadeWindowView PassWindowBlur=true), that dummy layer
-            // intercepts PATH_MODE glass sampling for media_panel_bg until secondaryContainer goes
-            // GONE on landing, causing a refraction snap. Disable the unused dummy provider cleanly.
+            // On unlocked Control Center (SurfaceFlinger PassWindowBlur=true), Xiaomi's PATH_MODE=3
+            // glass drifts while media_panel_bg animates in secondary_container, causing an interior
+            // blur snap at collapse landing (whereas lockscreen PassWindowBlur=false has zero snap).
+            // Use native BACKGROUND_MODE=1 solely during MediaPanelAnimator expand/collapse transitions
+            // when unlocked; keep Glasmio G2 continuous corners on both resting small & expanded cards.
             runCatching {
-                val updateBlurBg = SystemUiMemberContract.unique(type, "updateBlurBg", Void.TYPE).apply { isAccessible = true }
-                val getBlurBg = SystemUiMemberContract.unique(type, "getBlurBg", View::class.java).apply { isAccessible = true }
-                val bgStyle = Class.forName("miui.systemui.util.MiBackgroundStyle", false, loader)
-                val isBionics = SystemUiMemberContract.unique(bgStyle, "isBionicsMode", Boolean::class.javaPrimitiveType)
-                val setBgBlurMode = SystemUiMemberContract.unique(View::class.java, "setMiBackgroundBlurMode", Void.TYPE, Int::class.javaPrimitiveType)
-                val setViewBlurMode = SystemUiMemberContract.unique(View::class.java, "setMiViewBlurMode", Void.TYPE, Int::class.javaPrimitiveType)
-                handles.add(XposedBridge.hookMethod(updateBlurBg, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.hasThrowable() || SystemUiGlass.config?.enabled != true) return
-                        if (isBionics.invoke(null) != true) return
-                        val blurBg = getBlurBg.invoke(p.thisObject) as? View ?: return
-                        setBgBlurMode.invoke(blurBg, 0)
-                        setViewBlurMode.invoke(blurBg, 0)
-                        if (blurBg.visibility != View.GONE) blurBg.visibility = View.GONE
+                val mediaCtrl = Class.forName("miui.systemui.controlcenter.panel.secondary.media.MediaPanelController", false, loader)
+                val mediaAnim = Class.forName("miui.systemui.controlcenter.panel.secondary.media.MediaPanelAnimator", false, loader)
+                val getToView = SystemUiMemberContract.unique(mediaAnim, "getToView", mediaCtrl).apply { isAccessible = true }
+                val expand = SystemUiMemberContract.unique(mediaAnim, "expand", Void.TYPE)
+                val collapse = SystemUiMemberContract.unique(mediaAnim, "collapse", Void.TYPE, Boolean::class.javaPrimitiveType)
+                val complete = SystemUiMemberContract.unique(mediaAnim, "onAnimComplete", Void.TYPE)
+                val onVis = SystemUiMemberContract.unique(mediaCtrl, "onSecondaryVisible", Void.TYPE,
+                    Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                fun mediaBg(animator: Any): View? {
+                    val ctrl = runCatching { getToView.invoke(animator) }.getOrNull() ?: return null
+                    return contentClips[ctrl]?.get() ?: (runCatching { background.invoke(ctrl) }.getOrNull() as? View)
+                }
+                fun enterMorph(animator: Any) {
+                    if (SystemUiGlass.config?.enabled != true) return
+                    val bg = mediaBg(animator) ?: return
+                    if (SystemUiBlur.isUnlockedPassBlur(bg.rootView)) {
+                        SystemUiGlass.nativeSdfMorph(bg, true)
+                    }
+                }
+                fun exitMorph(animator: Any) {
+                    mediaBg(animator)?.let { SystemUiGlass.nativeSdfMorph(it, false) }
+                }
+                handles.add(XposedBridge.hookMethod(expand, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(p: MethodHookParam) { enterMorph(p.thisObject) }
+                }))
+                handles.add(XposedBridge.hookMethod(collapse, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(p: MethodHookParam) {
+                        if (p.args[0] == true) enterMorph(p.thisObject)
                     }
                 }))
-            }.onFailure { SystemUiGlass.diagnostic("secondary dummy blur guard: ${it.message}") }
-            // Keep media_panel_bg atlas synced during MediaPanelAnimator.frameCallback() and
-            // keep media_player's PATH_MODE liquid glass warm at onSecondaryVisible(false).
-            runCatching {
-                val mediaCtrl = Class.forName(
-                    "miui.systemui.controlcenter.panel.secondary.media.MediaPanelController",
-                    false,
-                    loader,
-                )
-                val onVis = mediaCtrl.getDeclaredMethod(
-                    "onSecondaryVisible",
-                    Boolean::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!,
-                ).apply { isAccessible = true }
-                val getParams = type.getMethod("getPanelParams")
-                val paramsCls = Class.forName(
-                    "miui.systemui.controlcenter.panel.secondary.MediaPanelParams",
-                    false,
-                    loader,
-                )
-                val getFromView = paramsCls.getMethod("getFromView")
-                val fromViewCls = Class.forName(
-                    "miui.systemui.controlcenter.panel.secondary.MediaFromView",
-                    false,
-                    loader,
-                )
-                val getContentView = fromViewCls.getMethod("getContentView")
+                handles.add(XposedBridge.hookMethod(complete, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) { exitMorph(p.thisObject) }
+                }))
                 handles.add(XposedBridge.hookMethod(onVis, object : XC_MethodHook() {
                     override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.hasThrowable() || p.args[0] == true) return
-                        runCatching {
-                            val params = getParams.invoke(p.thisObject) ?: return@runCatching
-                            if (!paramsCls.isInstance(params)) return@runCatching
-                            val fromView = getFromView.invoke(params) ?: return@runCatching
-                            val content = getContentView.invoke(fromView) as? View ?: return@runCatching
-                            SystemUiGlass.syncMediaCardSurface(content)
+                        if (p.args[0] == false) {
+                            (contentClips[p.thisObject]?.get() ?: runCatching { background.invoke(p.thisObject) }.getOrNull() as? View)
+                                ?.let { SystemUiGlass.nativeSdfMorph(it, false) }
                         }
                     }
                 }))
-                val mediaAnim = Class.forName(
-                    "miui.systemui.controlcenter.panel.secondary.media.MediaPanelAnimator",
-                    false,
-                    loader,
-                )
-                val getToView = SystemUiMemberContract.unique(mediaAnim, "getToView", mediaCtrl).apply { isAccessible = true }
-                val frameCb = SystemUiMemberContract.unique(mediaAnim, "frameCallback", Void.TYPE).apply { isAccessible = true }
-                handles.add(XposedBridge.hookMethod(frameCb, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.hasThrowable()) return
-                        val ctrl = runCatching { getToView.invoke(p.thisObject) }.getOrNull() ?: return
-                        val bg = contentClips[ctrl]?.get() ?: return
-                        SystemUiGlass.secondaryPanelBoundsChanged(bg)
-                    }
-                }))
-            }
+            }.onFailure { SystemUiGlass.diagnostic("media panel transition morph: ${it.message}") }
         }
         install("side volume geometry and blur") { SystemUiVolumePopup.install(loader, handles) }
         install("volume window") {

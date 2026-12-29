@@ -265,29 +265,11 @@ internal object SystemUiGlass {
     }
     fun secondaryPanelRadiusChanged(view: View, radius: Float) {
         val plate = plates[view] ?: return
-        val w = view.width
-        val h = view.height
-        if (plate.lastSecondaryRadius == radius && plate.lastSecondaryW == w && plate.lastSecondaryH == h) return
+        if (plate.lastSecondaryRadius == radius) return
         plate.lastSecondaryRadius = radius
-        plate.lastSecondaryW = w
-        plate.lastSecondaryH = h
         SystemUiNativePathGlass.markDirty(view)
         view.invalidateOutline()
         view.invalidate()
-    }
-    fun secondaryPanelBoundsChanged(view: View) {
-        val plate = plates[view] ?: return
-        val w = view.width
-        val h = view.height
-        if (w <= 0 || h <= 0 || (plate.lastSecondaryW == w && plate.lastSecondaryH == h)) return
-        plate.lastSecondaryW = w
-        plate.lastSecondaryH = h
-        SystemUiNativePathGlass.markDirty(view)
-        view.invalidate()
-    }
-    fun syncMediaCardSurface(view: View) {
-        val plate = plates[view] ?: return
-        if (view.width > 0 && view.height > 0) plate.syncNativeCurveNow(view)
     }
     fun owns(view: View) = plates[view]?.owned == true
     fun highlight(view: View, active: Boolean) {
@@ -1131,10 +1113,7 @@ internal object SystemUiGlass {
                 if (candidates.isEmpty()) return
                 val v = p.thisObject as? View ?: return
                 val role = candidates[v] ?: return
-                val plate = register(v, role.first, role.second)
-                if (cardRoots[v] == "media" && v.width > 0 && v.height > 0) {
-                    plate.syncNativeCurveNow(v)
-                }
+                register(v, role.first, role.second)
             }
         })
     }
@@ -1331,12 +1310,6 @@ internal object SystemUiGlass {
             SystemUiNativeCorners.clear(v)
             sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
         }
-        fun syncNativeCurveNow(v: View) {
-            if (sdfMorphs.containsKey(v)) return
-            runCatching {
-                updateNativeCurve(v, modeFor(v, this), SystemUiScope.isIslandWindow(v))
-            }
-        }
         private fun updateNativeCurve(v: View, mode: SystemUiScope.Mode, island: Boolean) {
             if (fillClip != null || owned) return
             if (nativeCurve(v, mode, island)) {
@@ -1382,8 +1355,6 @@ internal object SystemUiGlass {
         val neutralColors get() = panelColors ?: control?.takeUnless { it.active == true }?.colors
         val secondaryPanel get() = panelColors != null
         var lastSecondaryRadius = Float.NaN
-        var lastSecondaryW = -1
-        var lastSecondaryH = -1
         var secondaryOwnsOutline = false
             private set
         var secondaryReplaced = false
@@ -1564,8 +1535,7 @@ internal object SystemUiGlass {
                 val view = target.get() ?: return true
                 if (fusionIcons.containsKey(view)) return true
                 val brightness = brightnessTracks[view]
-                val mediaCard = cardRoots[view] == "media"
-                if (!view.isShown || view.windowVisibility != View.VISIBLE || (view.alpha <= 0f && brightness == null && !mediaCard)) {
+                if (!view.isShown || view.windowVisibility != View.VISIBLE || view.alpha <= 0f && brightness == null) {
                     trim()
                     return true
                 }
