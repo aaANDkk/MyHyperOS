@@ -156,6 +156,7 @@ internal object SystemUiGlass {
         island: Boolean = SystemUiScope.isIslandWindow(view)): Boolean = config?.let {
         it.enabled && it.systemUiShadeContinuousCorners && mode.usesShadeSettings && !island &&
             (mode != SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION || it.lockEnabled) &&
+            !isMediaSurface(view) &&
             !isSmallGlassButton(view) && !drawsSecondaryMaterial(view) && !sdfMorphs.containsKey(view) &&
             (!enabled(mode) || plates[view]?.nativeBase == true || nativeSliderDecorations.containsKey(view))
     } == true
@@ -186,6 +187,7 @@ internal object SystemUiGlass {
         if (nativeRadiusOnly) {
             plate.nativeRadiusOnly = true
             plate.useControllerRadius = true
+            plate.clearNativeCurve(view)
         }
         // Controllers publish the background while preparing layout. Let the
         // animation bind it once the native panel has measured its content.
@@ -264,16 +266,13 @@ internal object SystemUiGlass {
         }
     }
     fun secondaryPanelRadiusChanged(view: View, radius: Float) {
+        if (isMediaSurface(view)) return
         val plate = plates[view] ?: return
         if (plate.lastSecondaryRadius == radius) return
         plate.lastSecondaryRadius = radius
         SystemUiNativePathGlass.markDirty(view)
         view.invalidateOutline()
         view.invalidate()
-    }
-    fun syncMediaCardSurface(view: View) {
-        val plate = plates[view] ?: return
-        if (view.width > 0 && view.height > 0) plate.syncNativeCurveNow(view)
     }
     fun owns(view: View) = plates[view]?.owned == true
     fun highlight(view: View, active: Boolean) {
@@ -976,6 +975,9 @@ internal object SystemUiGlass {
                     if (view !is ImageView || resource(view) != "complete_button" ||
                         resource(view.parent as? View ?: return) != "customize_header") return
                     smallGlassButton(view, SmallGlassButton.COMPLETE_EDIT, panelColors.value.current())
+                } else if (matches(selected["getMediaItemToken"], from, to)) {
+                    cardRoots[view] = "media"
+                    register(view, false).also { it.clearNativeCurve(view); it.ready() }
                 } else if (selected.values.any { matches(it, from, to) }) {
                     register(view, false).ready()
                 }
@@ -1117,10 +1119,7 @@ internal object SystemUiGlass {
                 if (candidates.isEmpty()) return
                 val v = p.thisObject as? View ?: return
                 val role = candidates[v] ?: return
-                val plate = register(v, role.first, role.second)
-                if (cardRoots[v] == "media" && v.width > 0 && v.height > 0) {
-                    plate.syncNativeCurveNow(v)
-                }
+                register(v, role.first, role.second)
             }
         })
     }
@@ -1316,12 +1315,6 @@ internal object SystemUiGlass {
             SystemUiNativePathGlass.clear(v)
             SystemUiNativeCorners.clear(v)
             sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
-        }
-        fun syncNativeCurveNow(v: View) {
-            if (sdfMorphs.containsKey(v)) return
-            runCatching {
-                updateNativeCurve(v, modeFor(v, this), SystemUiScope.isIslandWindow(v))
-            }
         }
         private fun updateNativeCurve(v: View, mode: SystemUiScope.Mode, island: Boolean) {
             if (fillClip != null || owned) return
@@ -1548,8 +1541,7 @@ internal object SystemUiGlass {
                 val view = target.get() ?: return true
                 if (fusionIcons.containsKey(view)) return true
                 val brightness = brightnessTracks[view]
-                val mediaCard = cardRoots[view] == "media"
-                if (!view.isShown || view.windowVisibility != View.VISIBLE || (view.alpha <= 0f && brightness == null && !mediaCard)) {
+                if (!view.isShown || view.windowVisibility != View.VISIBLE || (view.alpha <= 0f && brightness == null)) {
                     trim()
                     return true
                 }

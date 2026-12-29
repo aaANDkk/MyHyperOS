@@ -8,7 +8,6 @@ import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Looper
 import android.view.View
-import android.view.ViewOutlineProvider
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
@@ -230,17 +229,6 @@ internal object SystemUiNativePathGlass {
         var nativeRadius = outline.radius
         val launch = if (radiusOverride == null) SystemUiGlass.launchShape(view) else null
         var rectangular = outline.getRect(rect)
-        // MediaPanelAnimator resizes media_panel_bg via setLeftTopRightBottom() before
-        // GradientDrawable.bounds updates. Override only our local rect (read-only, never
-        // mutating Drawable/View state here) so the PATH_MODE normal atlas tracks live bounds.
-        if (SystemUiGlass.preservesNativeRadius(view) &&
-            view.outlineProvider === ViewOutlineProvider.BACKGROUND &&
-            view.width > 0 && view.height > 0 &&
-            (!rectangular || (rect.left == 0 && rect.top == 0 && (rect.right != view.width || rect.bottom != view.height)))
-        ) {
-            rect.set(0, 0, view.width, view.height)
-            rectangular = true
-        }
         if (launch != null) {
             rect.set(launch.left, 0, launch.left + launch.width, launch.height)
         } else if (radiusOverride != null && (!rectangular || rect.isEmpty) && view.width > 0 && view.height > 0) {
