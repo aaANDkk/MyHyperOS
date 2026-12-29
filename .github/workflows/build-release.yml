@@ -103,6 +103,12 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.6.7 更新内容
+            - **全面修复 4 项实测 Bug**：
+              1. **修复媒体通知氛围光效不生效与优化取色失败**：Android 15/16 专辑封面为 `Bitmap.Config.HARDWARE` 硬件位图，此前直接绘制到软件 Canvas 抛出异常导致取色线程静默中断；现安全拷贝为软件位图后批量 `getPixels()` 取色，同时通知卡片叠加层改用 `MATCH_PARENT` + `mediaBg` 尺寸同步监听与 `darkSurface()` 联动，AGSL 着色器彻底展开为纯标量 Uniform（零数组/零循环/零 `sin()`/零 `pow()`）
+              2. **根治音乐超级岛下拉小窗底部发黑**：超级岛保留 HyperOS 4 原生 `MusicBgView`（已完美匹配 Glasmio 圆角且原生支持彩色拉伸），不再暴力移除原视图；「优化取色」直接注入 `MusicBgView.setGradientColor()` 独立生效，零额外 GPU 开销
+              3. **根治超级岛展开偶发丢模糊**：修复 `SystemUiIslandExpanded` 与 `SystemUiNativePathGlass` 竞态——收起销毁路径玻璃时立刻还原原生圆角矩形轮廓，`setMiViewBlurMode(1)` / `setMiGlass` / `updateExpandViewBlur` 到达时实时联动同步，不再残留非矩形 `Path` 轮廓导致 HWUI 丢弃模糊
+
             ### v1.6.6 更新内容
             - **彻底修复氛围光效不显示的致死根因**：
               - 经核验 HyperOS 4 `SystemUI.apk`，`MediaData.isPlaying` 为装箱类型 `java.lang.Boolean` 而非基本类型 `boolean`；此前误用 `Field.getBoolean()` 抛出异常被吞导致 `playing` 恒为 `false`、光效透明度永久冻结在 `0.8%` 隐形状态，现改为 `.get() == true`（`enableFullAod` 同步修复）

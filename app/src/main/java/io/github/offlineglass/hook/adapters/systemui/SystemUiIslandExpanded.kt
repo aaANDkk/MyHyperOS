@@ -167,7 +167,7 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                         if (p.hasThrowable() || Looper.myLooper() !== Looper.getMainLooper()) return
                         val view = runCatching { expanded.invoke(p.thisObject) as? View }.getOrNull() ?: return
                         val surface = surfaces[view] ?: return
-                        if (surface.active && SystemUiNativePathGlass.hasToken(view)) {
+                        if (surface.active) {
                             applyGeometry(view, surface)
                         }
                     }
@@ -206,6 +206,33 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
     // Native material mode never swaps out HyperOS 4's backdrop renderer.
     fun active(view: View) = false
 
+    private fun restoreNativeOutline(view: View, surface: Surface) {
+        if (view.outlineProvider === surface.glasmioOutline && surface.nativeOutline != null) {
+            view.outlineProvider = surface.nativeOutline
+            view.invalidateOutline()
+        }
+    }
+
+    /** Called right before HWUI enables rectangular blur (mode=1) so Path outline never drops blur. */
+    fun onBeforeRectangularBlur(view: View) {
+        val surface = surfaces[view] ?: return
+        if (!surface.active) return
+        restoreNativeOutline(view, surface)
+    }
+
+    /** Called immediately when PATH_MODE glass is dropped (e.g. island collapse) so next expand starts clean. */
+    fun onNativeGlassDropped(view: View) {
+        val surface = surfaces[view] ?: return
+        restoreNativeOutline(view, surface)
+    }
+
+    /** Called after setMiGlass / setMiViewBlurMode(1) so expanded island upgrades cleanly without losing blur. */
+    fun onNativeGlassStateChanged(view: View) {
+        val surface = surfaces[view] ?: return
+        if (!surface.active) return
+        applyGeometry(view, surface)
+    }
+
     private fun applyGeometry(view: View, surface: Surface) {
         val radius = surface.readFittedRadius(view)
         if (SystemUiNativePathGlass.hasToken(view)) {
@@ -222,29 +249,32 @@ internal object SystemUiIslandExpanded : View.OnAttachStateChangeListener {
                 view.clipToOutline = true
                 view.invalidateOutline()
             } else {
-                if (view.outlineProvider === surface.glasmioOutline && surface.nativeOutline != null) {
-                    view.outlineProvider = surface.nativeOutline
-                    view.invalidateOutline()
-                }
+                restoreNativeOutline(view, surface)
                 surface.attachPreDraw(view)
             }
             return
         }
 
         if (SystemUiNativePathGlass.isRectangularNativeBlur(view)) {
-            if (view.outlineProvider === surface.glasmioOutline && surface.nativeOutline != null) {
-                view.outlineProvider = surface.nativeOutline
-                view.invalidateOutline()
-            }
+            restoreNativeOutline(view, surface)
             SystemUiNativeCorners.update(view)
-        } else {
-            if (view.outlineProvider !== surface.glasmioOutline) {
-                if (view.outlineProvider != null) surface.nativeOutline = view.outlineProvider
-                view.outlineProvider = surface.glasmioOutline
-            }
-            view.clipToOutline = true
-            view.invalidateOutline()
+            return
         }
+
+        // Never pre-apply a Path outline before the view is laid out and shown, because HyperOS may
+        // enable rectangular native blur right afterward and HWUI drops blur on Path outlines.
+        if (!view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) {
+            restoreNativeOutline(view, surface)
+            surface.attachPreDraw(view)
+            return
+        }
+
+        if (view.outlineProvider !== surface.glasmioOutline) {
+            if (view.outlineProvider != null) surface.nativeOutline = view.outlineProvider
+            view.outlineProvider = surface.glasmioOutline
+        }
+        view.clipToOutline = true
+        view.invalidateOutline()
     }
 
     private fun sync(

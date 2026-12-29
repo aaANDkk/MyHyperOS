@@ -380,14 +380,14 @@ internal fun SystemUiBlurAndHeaderSection(
             val ambientEnabled = config.systemUiMediaAmbientLight || config.systemUiIslandAmbientLight
             HmSwitchItem(
                 title = "氛围光效",
-                summary = "对媒体通知与超级岛同步生效，严格匹配 Glasmio G2 连续圆角（关闭时零 Hook 开销）",
+                summary = "为媒体通知启用流动氛围光效并严格匹配 Glasmio G2 圆角（超级岛保留系统原生光效，杜绝下拉小窗异常）",
                 checked = ambientEnabled,
             ) {
                 save(config.copy(systemUiMediaAmbientLight = it, systemUiIslandAmbientLight = it))
             }
             HmSwitchItem(
                 title = "优化取色",
-                summary = "对媒体通知与超级岛同步生效，使用 48×48 HSV 12 色相桶算法提取专辑主色（关闭时回退系统取色）",
+                summary = "对媒体通知与原生超级岛同步启用 48×48 HSV 12 色相桶专辑主色提取（独立生效）",
                 checked = config.systemUiAmbientLightColorOpt,
             ) {
                 save(config.copy(systemUiAmbientLightColorOpt = it))

@@ -105,6 +105,7 @@ internal object SystemUiNativePathGlass {
                     if (existing == null || !existing.contentEquals(value)) {
                         tokens[view] = value.copyOf()
                         dirtyViews[view] = true
+                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
                     }
                 }
             })
@@ -129,6 +130,15 @@ internal object SystemUiNativePathGlass {
                         if (layers.containsKey(view)) drop(view)
                     } else {
                         dirtyViews[view] = true
+                        SystemUiIslandExpanded.onBeforeRectangularBlur(view)
+                    }
+                }
+
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (!onMain() || writingMode || p.hasThrowable()) return
+                    val view = p.thisObject as View
+                    if (p.args[0] == BACKGROUND_MODE) {
+                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
                     }
                 }
             })
@@ -299,6 +309,7 @@ internal object SystemUiNativePathGlass {
         val layer = layers.remove(view) ?: return false
         layer.host.get()?.let(owners::remove)
         layer.release()
+        SystemUiIslandExpanded.onNativeGlassDropped(view)
         view.invalidateOutline()
         view.invalidate()
         return true

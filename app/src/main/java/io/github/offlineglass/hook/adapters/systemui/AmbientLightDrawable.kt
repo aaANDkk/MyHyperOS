@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable
 import android.os.SystemClock
 import android.view.View
 import androidx.core.graphics.ColorUtils
+import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.floor
@@ -25,14 +26,15 @@ import kotlin.math.sin
 /**
  * High-efficiency AGSL flowing ambient-light drawable ported from HowieHChen/XiaomiHelper.
  *
- * Performance optimizations over upstream (bit-for-bit equivalent output):
+ * Performance & compatibility design (bit-for-bit equivalent output):
  *  - Per-frame CPU hoisting: all 9 noise() evaluations, rgb2hsv/hsv2rgb conversions, and
  *    light-mode/dark-mode color coefficients are computed once per frame on CPU instead of
  *    every GPU fragment (~540k pixels/frame), eliminating 36 sin() + 18 pow() per pixel.
+ *  - Pure AGSL 1.0 unrolled scalar uniforms (zero uniform arrays, zero loops, zero int uniforms)
+ *    for maximum Adreno/Mali SkSL compatibility.
  *  - Adaptive frame pacing: 30 FPS (33 ms) during steady slow glow, stepping up to 60 FPS (16 ms)
  *    only during 600 ms color/intro or 234 ms resize transitions, so LTPO can step down.
- *  - Uniform dirty tracking: zero JNI uniform uploads when paused with unchanged geometry/color.
- *  - Strict lifecycle cancellation: cancels pending animation ticks immediately on hide/detach/pause.
+ *  - Uniform dirty tracking + strict lifecycle cancellation on hide/detach/pause.
  */
 internal class AmbientLightDrawable(
     private val useAnim: Boolean = true,
@@ -40,7 +42,7 @@ internal class AmbientLightDrawable(
     private var runtimeShader: RuntimeShader? = null
     private val paint = Paint()
 
-    // Reusable uniform buffers (zero per-frame heap allocations)
+    // Reusable buffers (zero per-frame heap allocations)
     private val centersScaled = FloatArray(COLOR_COUNT * 2)
     private val colorA = FloatArray(COLOR_COUNT * 3)
     private val colorB = FloatArray(COLOR_COUNT * 3)
@@ -91,7 +93,7 @@ internal class AmbientLightDrawable(
             runtimeShader = RuntimeShader(AGSL_SRC)
             paint.shader = runtimeShader
         }.onFailure {
-            io.github.offlineglass.hook.compat.XposedBridge.log("MyHyperOS AmbientLightDrawable shader failed: $it")
+            XposedBridge.log("MyHyperOS AmbientLightDrawable shader init failed: $it")
         }
     }
 
@@ -245,7 +247,7 @@ internal class AmbientLightDrawable(
             }
 
             if (lastUploadedLightMode != isLightMode) {
-                shader.setIntUniform("uIsLightMode", isLightMode)
+                shader.setFloatUniform("uIsLightMode", isLightMode.toFloat())
                 lastUploadedLightMode = isLightMode
                 colorsDirty = true
             }
@@ -290,9 +292,9 @@ internal class AmbientLightDrawable(
             val nX = noise2d(baseSeed, tFx)
             val nY = noise2d(baseSeed + 1.0, tFy)
             val nA = noise2d(baseSeed + 0.5, tFa)
-            val ox = -0.50f + nX // mix(-0.50, 0.50, nX)
-            val oy = 0.03f * nY  // mix(0.00, 0.03, nY)
-            val oa = 0.80f + 0.20f * nA // mix(0.80, 1.00, nA)
+            val ox = -0.50f + nX
+            val oy = 0.03f * nY
+            val oa = 0.80f + 0.20f * nA
             val idx = i * 2
             centersScaled[idx] = (BASE_POSITIONS[idx] + ox) * 1.2f
             centersScaled[idx + 1] = (BASE_POSITIONS[idx + 1] + oy) * 1.2f
@@ -302,7 +304,9 @@ internal class AmbientLightDrawable(
                 else -> oa2 = oa
             }
         }
-        shader.setFloatUniform("uCenters", centersScaled)
+        shader.setFloatUniform("uC0", centersScaled[0], centersScaled[1])
+        shader.setFloatUniform("uC1", centersScaled[2], centersScaled[3])
+        shader.setFloatUniform("uC2", centersScaled[4], centersScaled[5])
         shader.setFloatUniform("uAlphas", oa0, oa1, oa2)
     }
 
@@ -316,12 +320,13 @@ internal class AmbientLightDrawable(
             hsvToUnitRgb(scratchHsv[0], sat, scratchUnitRgb)
             val off = i * 3
             if (light) {
-                // Light mode: pow(mix(1.0, unitRgb, 0.9), 1.1) — 100% constant per pixel
                 colorA[off] = (0.1f + 0.9f * scratchUnitRgb[0]).toDouble().pow(1.1).toFloat()
                 colorA[off + 1] = (0.1f + 0.9f * scratchUnitRgb[1]).toDouble().pow(1.1).toFloat()
                 colorA[off + 2] = (0.1f + 0.9f * scratchUnitRgb[2]).toDouble().pow(1.1).toFloat()
+                colorB[off] = 0f
+                colorB[off + 1] = 0f
+                colorB[off + 2] = 0f
             } else {
-                // Dark mode: 0.8 * v0 * unitRgb + (0.32 * unitRgb + 0.2) * factor^2 + darkBottom * oa
                 val baseScale = 0.8f * v0
                 colorA[off] = baseScale * scratchUnitRgb[0]
                 colorA[off + 1] = baseScale * scratchUnitRgb[1]
@@ -331,8 +336,12 @@ internal class AmbientLightDrawable(
                 colorB[off + 2] = 0.32f * scratchUnitRgb[2] + 0.2f
             }
         }
-        shader.setFloatUniform("uColorA", colorA)
-        shader.setFloatUniform("uColorB", colorB)
+        shader.setFloatUniform("uA0", colorA[0], colorA[1], colorA[2])
+        shader.setFloatUniform("uA1", colorA[3], colorA[4], colorA[5])
+        shader.setFloatUniform("uA2", colorA[6], colorA[7], colorA[8])
+        shader.setFloatUniform("uB0", colorB[0], colorB[1], colorB[2])
+        shader.setFloatUniform("uB1", colorB[3], colorB[4], colorB[5])
+        shader.setFloatUniform("uB2", colorB[6], colorB[7], colorB[8])
     }
 
     @Deprecated("Deprecated in Java", ReplaceWith("PixelFormat.TRANSLUCENT", "android.graphics.PixelFormat"))
@@ -416,7 +425,7 @@ internal class AmbientLightDrawable(
             out[2] = b + m
         }
 
-        private fun createRelatedColors(color: Int): IntArray {
+        internal fun createRelatedColors(color: Int): IntArray {
             val hsl = FloatArray(3).also { ColorUtils.colorToHSL(color, it) }
             val baseHue = hsl[0]
             val baseSat = if (hsl[1] < 0.12f) 0.46f else hsl[1].coerceIn(0.38f, 0.82f)
@@ -439,14 +448,37 @@ internal class AmbientLightDrawable(
             return (a shl 24) or (r shl 16) or (g shl 8) or b
         }
 
-        // Ultra-light AGSL fragment shader: zero sin(), zero rgb2hsv/hsv2rgb, zero pow().
+        // Pure AGSL 1.0 unrolled shader: zero arrays, zero loops, zero sin(), zero pow(), zero int uniforms.
         private const val AGSL_SRC = """
             uniform vec4 uGeom;
-            uniform vec2 uCenters[3];
+            uniform vec2 uC0;
+            uniform vec2 uC1;
+            uniform vec2 uC2;
             uniform vec3 uAlphas;
-            uniform vec3 uColorA[3];
-            uniform vec3 uColorB[3];
-            uniform int uIsLightMode;
+            uniform vec3 uA0;
+            uniform vec3 uA1;
+            uniform vec3 uA2;
+            uniform vec3 uB0;
+            uniform vec3 uB1;
+            uniform vec3 uB2;
+            uniform float uIsLightMode;
+
+            vec4 evalBall(vec2 pos12, vec2 center, float oa, vec3 cA, vec3 cB, float bottomGlow, float darkBottom) {
+                float dist = length(center - pos12);
+                float factor = smoothstep(2.0, 0.0, dist);
+                factor = factor * factor * sqrt(factor);
+                factor = smoothstep(0.1, 1.0, factor) + bottomGlow;
+                if (uIsLightMode < 0.5) {
+                    float f2 = factor * factor;
+                    vec3 ballColor = max(cA + cB * f2 + vec3(darkBottom * oa), vec3(0.0));
+                    ballColor *= sqrt(ballColor);
+                    float finalS = factor * oa;
+                    return vec4(ballColor * finalS, finalS);
+                } else {
+                    float finalS = factor * oa * 0.5;
+                    return vec4(cA * finalS, finalS);
+                }
+            }
 
             vec4 main(vec2 fragCoord) {
                 vec2 vUv = fragCoord * uGeom.xy;
@@ -454,28 +486,11 @@ internal class AmbientLightDrawable(
                 vec2 pos12 = vec2(vUv.x, (vUv.y - 0.5) * uGeom.z + 0.5) * 1.2;
 
                 float bottomGlow = smoothstep(0.8, 0.0, vUv.y) * 0.2;
-                float darkBottom = (uIsLightMode == 0) ? (smoothstep(0.3, 0.0, vUv.y) * 0.1) : 0.0;
-                vec4 color = vec4(0.0);
+                float darkBottom = (uIsLightMode < 0.5) ? (smoothstep(0.3, 0.0, vUv.y) * 0.1) : 0.0;
 
-                for (int i = 0; i < 3; i++) {
-                    float oa = (i == 0) ? uAlphas.x : ((i == 1) ? uAlphas.y : uAlphas.z);
-                    float dist = length(uCenters[i] - pos12);
-                    float factor = smoothstep(2.0, 0.0, dist);
-                    factor = factor * factor * sqrt(factor);
-                    factor = smoothstep(0.1, 1.0, factor) + bottomGlow;
-
-                    if (uIsLightMode == 0) {
-                        float f2 = factor * factor;
-                        vec3 ballColor = uColorA[i] + uColorB[i] * f2 + vec3(darkBottom * oa);
-                        ballColor = max(ballColor, vec3(0.0));
-                        ballColor *= sqrt(ballColor);
-                        float finalS = factor * oa;
-                        color += vec4(ballColor * finalS, finalS);
-                    } else {
-                        float finalS = factor * oa * 0.5;
-                        color += vec4(uColorA[i] * finalS, finalS);
-                    }
-                }
+                vec4 color = evalBall(pos12, uC0, uAlphas.x, uA0, uB0, bottomGlow, darkBottom);
+                color += evalBall(pos12, uC1, uAlphas.y, uA1, uB1, bottomGlow, darkBottom);
+                color += evalBall(pos12, uC2, uAlphas.z, uA2, uB2, bottomGlow, darkBottom);
                 return min(vec4(1.0), color * uGeom.w);
             }
         """
