@@ -9,7 +9,7 @@ import android.graphics.RuntimeShader
 import io.github.neoruaa.glasmio.glass.render.highlight.NativeCasdfHighlightMaskFunctions
 import io.github.neoruaa.glasmio.glass.render.highlight.NativeGlassEdgeFunctions
 import io.github.offlineglass.config.GlassConfig
-import io.github.offlineglass.hook.adapters.mi_home.DESKTOP_GLASMIO_OPTICS
+import io.github.offlineglass.hook.DESKTOP_GLASMIO_OPTICS
 
 internal fun GlassConfig.systemUiLightGain() = if (!outlineEnabled) 0f else
     2f * darkBarHighlightStrength * (1f - highlightTransparency)

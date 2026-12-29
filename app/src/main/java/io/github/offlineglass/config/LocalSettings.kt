@@ -168,10 +168,6 @@ object LocalSettings {
             val independentMaterial = GlassMaterialMode.usesIndependentSettings(target.packageName)
             target.packageName to value.copy(
                 enabled = enabled,
-                assistantBackdropBlurPercent = if (target.packageName == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE)
-                    p.assistantBackdropBlurPercent() else value.assistantBackdropBlurPercent,
-                assistantWidgetTintPercent = if (target.packageName == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE)
-                    p.assistantWidgetTintPercent() else value.assistantWidgetTintPercent,
                 sidebarGlasmio = target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE &&
                     p.getBoolean(SidebarGlassSettings.GLASMIO, false),
                 sidebarGlassBlurDp = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
@@ -179,7 +175,7 @@ object LocalSettings {
                 sidebarGlassRefractionRangeDp = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
                     sidebarGlassRefractionRange(p) else value.sidebarGlassRefractionRangeDp,
                 sidebarGlassRefractionStrengthPercent = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
-                    sidebarGlassRefractionStrength(p, configFor(context, DESKTOP_WIDGET_SETTINGS_PACKAGE).homeGlassRefractionPercent)
+                    sidebarGlassRefractionStrength(p)
                     else value.sidebarGlassRefractionStrengthPercent,
                 blurRadius = if (independentMaterial) value.blurRadius else global.blurRadius,
                 cornerRadiusPercent = 50f,
@@ -278,24 +274,15 @@ object LocalSettings {
             outlineEnabled = if (systemUi) config.outlineEnabled else outlineEnabled,
         ).normalized(canonicalPackage)
         if (canonicalPackage == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE) {
-            val desktop = configFor(context, DESKTOP_WIDGET_SETTINGS_PACKAGE)
-            return resolved.withDesktopWidgetAppearance(desktop, mirrorGlasmio = false)
-                .copy(assistantWidgetTintPercent = p.assistantWidgetTintPercent(),
-                    // Only the sidebar still uses the legacy specular light. Preserve its
-                    // last setting without feeding it back into Home or widget shaders.
-                    sidebarLegacyHighlightPercent = if (p.getBoolean(overrideKey(DESKTOP_WIDGET_SETTINGS_PACKAGE), false))
-                        p.getFloat(appPrefix(DESKTOP_WIDGET_SETTINGS_PACKAGE) + ConfigContract.KEY_HOME_GLASS_HIGHLIGHT_STRENGTH, 100f)
-                    else 100f,
-                    sidebarGlasmio = p.getBoolean(SidebarGlassSettings.GLASMIO, false),
-                    sidebarGlassBlurDp = sidebarGlassBlur(p),
-                    sidebarGlassRefractionRangeDp = sidebarGlassRefractionRange(p),
-                    sidebarGlassRefractionStrengthPercent = sidebarGlassRefractionStrength(p, desktop.homeGlassRefractionPercent))
+            return resolved.copy(
+                assistantWidgetTintPercent = p.assistantWidgetTintPercent(),
+                sidebarGlasmio = p.getBoolean(SidebarGlassSettings.GLASMIO, false),
+                sidebarGlassBlurDp = sidebarGlassBlur(p),
+                sidebarGlassRefractionRangeDp = sidebarGlassRefractionRange(p),
+                sidebarGlassRefractionStrengthPercent = sidebarGlassRefractionStrength(p),
+            )
         }
-        return if (canonicalPackage == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE) {
-            resolved.copy(assistantBackdropBlurPercent = p.assistantBackdropBlurPercent(),
-                assistantDesktopScalePercent = p.assistantDesktopScalePercent(), assistantWidgetTintPercent = p.assistantWidgetTintPercent())
-                .withDesktopWidgetAppearance(configFor(context, DESKTOP_WIDGET_SETTINGS_PACKAGE))
-        } else resolved
+        return resolved
     }
 
     fun setUiMode(context: Context, value: UiMode) = edit(context) { putString("ui_mode", value.value) }
@@ -486,12 +473,7 @@ object LocalSettings {
         putInt(ASSISTANT_DESKTOP_SCALE_PREFERENCE, percent.coerceIn(0, 100))
     }
 
-    fun assistantDesktopScaleForLauncher(context: Context): Int {
-        val p = prefs(context)
-        val target = io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE
-        return if (AppCatalog.forPackage(target) != null && p.getBoolean("app_$target", true))
-            p.assistantDesktopScalePercent() else 100
-    }
+    fun assistantDesktopScaleForLauncher(context: Context): Int = 100
 
     fun setAssistantWidgetTint(context: Context, percent: Int) = edit(context) {
         putInt(ASSISTANT_WIDGET_TINT_PREFERENCE, percent.coerceIn(0, 100))
@@ -512,43 +494,13 @@ object LocalSettings {
         putFloat(SidebarGlassSettings.REFRACTION_RANGE, SidebarGlassSettings.refraction(dp))
     }
 
-    private fun sidebarGlassRefractionStrength(p: SharedPreferences, desktopPercent: Float): Float =
-        SidebarGlassSettings.strength(p.getFloat(SidebarGlassSettings.REFRACTION_STRENGTH, desktopPercent))
+    private fun sidebarGlassRefractionStrength(p: SharedPreferences): Float =
+        SidebarGlassSettings.strength(
+            p.getFloat(SidebarGlassSettings.REFRACTION_STRENGTH, SidebarGlassSettings.DEFAULT_REFRACTION_STRENGTH),
+        )
 
     fun setSidebarGlassRefractionStrength(context: Context, percent: Float) = edit(context) {
         putFloat(SidebarGlassSettings.REFRACTION_STRENGTH, SidebarGlassSettings.strength(percent))
-    }
-
-    fun setHomeDockGeometry(context: Context, margin: Float? = null, height: Float? = null) = editHomeConfig(context) { prefix ->
-        if (margin != null) {
-            putFloat(prefix + ConfigContract.KEY_HOME_DOCK_MARGIN_PERCENT,
-                if (margin.isFinite()) margin.coerceIn(0f, 100f) else 100f)
-        }
-        if (height != null) {
-            putFloat(prefix + ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT,
-                if (height.isFinite()) height.coerceIn(75f, 130f) else 100f)
-        }
-    }
-
-    fun setHomeGlassOptics(context: Context, widgetTint: Float? = null, blurRadius: Float? = null) =
-        editHomeConfig(context) { prefix ->
-            widgetTint?.takeIf(Float::isFinite)?.let {
-                putFloat(prefix + ConfigContract.KEY_HOME_WIDGET_TINT_STRENGTH, it.coerceIn(0f, 100f))
-            }
-            blurRadius?.takeIf(Float::isFinite)?.let {
-                putFloat(prefix + ConfigContract.KEY_HOME_GLASS_BLUR_RADIUS, it.coerceIn(0f, 16f))
-            }
-        }
-
-    private fun editHomeConfig(context: Context, change: SharedPreferences.Editor.(String) -> Unit) = edit(context) {
-        val target = "com.miui.home"
-        val prefix = appPrefix(target)
-        val overridePreference = overrideKey(target)
-        if (!prefs(context).getBoolean(overridePreference, false)) {
-            writeConfig(prefix, configFor(context, target))
-            putBoolean(overridePreference, true)
-        }
-        change(prefix)
     }
 
     /** Publishes the current complete configuration as one apply revision. */
@@ -592,6 +544,7 @@ object LocalSettings {
         homeDockHeightPercent = p.getFloat(prefix + ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT, defaults.homeDockHeightPercent),
         homeDockRadiusPercent = p.getFloat(prefix + ConfigContract.KEY_HOME_DOCK_RADIUS_PERCENT, defaults.homeDockRadiusPercent),
         homeLargeFolderRadiusPercent = p.getFloat(prefix + ConfigContract.KEY_HOME_LARGE_FOLDER_RADIUS_PERCENT, defaults.homeLargeFolderRadiusPercent),
+        homeWidgetRadiusPercent = p.getFloat(prefix + ConfigContract.KEY_HOME_WIDGET_RADIUS_PERCENT, defaults.homeWidgetRadiusPercent),
         homeDockMarginPercent = p.getFloat(prefix + ConfigContract.KEY_HOME_DOCK_MARGIN_PERCENT, defaults.homeDockMarginPercent),
         homeGlassRefractionPercent = p.getFloat(prefix + ConfigContract.KEY_HOME_GLASS_REFRACTION_PERCENT, p.getFloat(prefix + ConfigContract.KEY_HOME_FOLDER_REFRACTION_PERCENT, defaults.homeGlassRefractionPercent)),
         cornerRadiusPercent = p.getFloat(prefix + ConfigContract.KEY_CORNER_RADIUS_PERCENT, defaults.cornerRadiusPercent),
@@ -765,7 +718,13 @@ object LocalSettings {
         putFloat(prefix + ConfigContract.KEY_SYSTEM_UI_GLASS_STRENGTH, value.systemUiGlassStrength)
         putFloat(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_GLASS_STRENGTH, value.systemUiShadeGlassStrength)
         putFloat(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_REFRACTION_RANGE, value.systemUiShadeRefractionRange)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, value.systemUiShadeBackgroundScaleEnabled)
         putInt(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, value.systemUiShadeBackgroundScalePercent)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, value.systemUiHeaderGradientBlur)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, value.systemUiUnifyFocusMediaTint)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_MEDIA_AMBIENT_LIGHT, value.systemUiMediaAmbientLight)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_ISLAND_AMBIENT_LIGHT, value.systemUiIslandAmbientLight)
+        putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_AMBIENT_LIGHT_COLOR_OPT, value.systemUiAmbientLightColorOpt)
         putInt(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, value.systemUiShadeBackgroundBlendPercent)
         putFloat(prefix + ConfigContract.KEY_SYSTEM_UI_EXTRA_BLUR_RADIUS, value.systemUiExtraBlurRadius)
         putBoolean(prefix + ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, value.systemUiShadeSoftGlass)
@@ -810,6 +769,7 @@ object LocalSettings {
         putFloat(prefix + ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT, value.homeDockHeightPercent)
         putFloat(prefix + ConfigContract.KEY_HOME_DOCK_RADIUS_PERCENT, value.homeDockRadiusPercent)
         putFloat(prefix + ConfigContract.KEY_HOME_LARGE_FOLDER_RADIUS_PERCENT, value.homeLargeFolderRadiusPercent)
+        putFloat(prefix + ConfigContract.KEY_HOME_WIDGET_RADIUS_PERCENT, value.homeWidgetRadiusPercent)
         putFloat(prefix + ConfigContract.KEY_HOME_DOCK_MARGIN_PERCENT, value.homeDockMarginPercent)
         putFloat(prefix + ConfigContract.KEY_HOME_GLASS_REFRACTION_PERCENT, value.homeGlassRefractionPercent)
         putFloat(prefix + ConfigContract.KEY_CORNER_RADIUS_PERCENT, value.cornerRadiusPercent)
@@ -930,11 +890,14 @@ object LocalSettings {
             }
 
     fun publishConfig(context: Context, packageName: String) {
-        if (packageName == "com.miui.home") io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.publish(context)
         if (packageName == "com.android.systemui" && io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI) {
             val snapshot = configSnapshot(context, packageName)
             for (owner in listOf("com.milink.service", "com.xiaomi.smarthome")) {
-                context.sendBroadcast(Intent(ConfigContract.ACTION_CONFIG_RESPONSE).setPackage(owner).putExtras(snapshot))
+                context.sendBroadcast(
+                    Intent(ConfigContract.ACTION_CONFIG_RESPONSE)
+                        .setPackage(owner)
+                        .putExtras(snapshot),
+                )
             }
         }
         val spec = AppCatalog.forPackage(packageName) ?: return
@@ -991,10 +954,7 @@ object LocalSettings {
     private fun defaultsFor(packageName: String, global: GlassConfig): GlassConfig {
         val spec = AppCatalog.forPackage(packageName)
         val canonicalPackage = spec?.packageName ?: packageName
-        val material = global.materialDefaultsFor(canonicalPackage).let {
-            if (canonicalPackage == "com.miui.home") it.copy(homeGlassTintOpacity = 8f, homeGlassBlurRadius = 0f)
-            else it
-        }
+        val material = global.materialDefaultsFor(canonicalPackage)
         if (spec == null) return material
         return material.copy(
             iconOnly = spec.defaultIconOnly || global.iconOnly,

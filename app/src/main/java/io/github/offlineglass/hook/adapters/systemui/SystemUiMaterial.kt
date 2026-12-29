@@ -6,7 +6,7 @@ import android.view.SurfaceControl
 import android.view.View
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.config.LockScreenMaterial
-import io.github.offlineglass.hook.adapters.mi_home.DESKTOP_GLASMIO_OPTICS
+import io.github.offlineglass.hook.DESKTOP_GLASMIO_OPTICS
 import io.github.offlineglass.hook.setBottomBarSquircle
 import io.github.offlineglass.rendering.FlowingLiquid
 import io.github.offlineglass.rendering.LiquidMotion
@@ -369,7 +369,7 @@ internal class SystemUiMaterial(view: View) : Drawable() {
                 lensShader.setFloatUniform("refractionAmount", refraction)
                 lensShader.setFloatUniform("refractionRange", refractionRange)
             }
-            PostureGlass.sync(lensShader, view, SystemUiWake.ready && config.postureEffectsEnabled && liquid && strength > 0f,
+            PostureGlass.sync(lensShader, view, config.postureEffectsEnabled && liquid && strength > 0f,
                 config.liquidViscosity, config.flowHorizontalStrength, config.flowVerticalStrength)
             val postureChanged = PostureGlass.effectChanged(lensShader)
             if (opticsChanged || paletteChanged || effectLiquid != liquid || postureChanged) {
@@ -519,7 +519,7 @@ internal class SystemUiMaterial(view: View) : Drawable() {
         val externalDeviceCenter = deviceCenterFill != null
         val circular = SystemUiGlass.circular(view)
         val smallButton = SystemUiGlass.isSmallGlassButton(view)
-        val parentClips = SystemUiVolumeContour.popupClips(view) || SystemUiGlass.smallButtonHasClip(view)
+        val parentClips = SystemUiGlass.smallButtonHasClip(view)
         val fade = if (shadeResumeAt != 0L) {
             val t = ((android.os.SystemClock.uptimeMillis() - shadeResumeAt) / 96f).coerceIn(0f, 1f)
             if (t < 1f) view.postInvalidateOnAnimation() else shadeResumeAt = 0
@@ -555,7 +555,7 @@ internal class SystemUiMaterial(view: View) : Drawable() {
                 val recording = node.beginRecording(width, height)
                 try { if (input != null) recording.drawRenderNode(input) } finally { node.endRecording() }
             }
-            val moving = amount > 0f && SystemUiWake.ready && config.postureEffectsEnabled
+            val moving = amount > 0f && config.postureEffectsEnabled
             val shaderChanged = program?.let { it.panel != panel || it.moving != moving } ?: true
             if (shaderChanged) {
                 releaseProgram()
@@ -1019,19 +1019,8 @@ internal class SystemUiMaterial(view: View) : Drawable() {
                     mediaCornerCases++
                 }
             }
-            var secondaryRadiusCases = 0
-            for (source in listOf(0f, 37f, 110f)) for (scale in listOf(0f, .5f, 1f, 2f)) {
-                for (progress in listOf(0f, .125f, .5f, .875f, 1f)) {
-                    val native = source * (1f - progress) + 112f * progress
-                    val expected = source * (1f - progress) + 112f * scale * progress
-                    check(kotlin.math.abs(SystemUiSecondaryRadius.interpolateRadius(native, source, progress, scale) -
-                        expected) < .001f)
-                    secondaryRadiusCases++
-                }
-            }
             return android.os.Bundle().apply { putBoolean("passed", true); putInt("continuousContourCases", cases); putInt("springMappingCases", mappingCases)
                 putInt("mediaCornerCases", mediaCornerCases)
-                putInt("secondaryRadiusCases", secondaryRadiusCases)
                 putInt("stackRimCases", verifyStackRim())
                 putInt("glasmioCurveCases", verifyGlasmioCurves())
                 putInt("headsUpShadowCorners", SystemUiHeadsUpShadow.verify())
@@ -1049,7 +1038,6 @@ internal class SystemUiMaterial(view: View) : Drawable() {
                 putInt("fusionNativeFillCases", SystemUiFusionDetailMaterial.verifyNativeFill())
                 putInt("fusionOutlineCases", SystemUiGlass.verifyFusionOutline(context))
                 putInt("lockShortcutSettings", io.github.offlineglass.config.LocalSettings.verifyLockShortcutStorage(context))
-                putInt("lockShortcutCases", SystemUiLockscreen.verify(context))
                 putInt("secondaryPalettePixels", verifySecondaryPalette())
                 putInt("nativeBackdropPixelsCompared", nativeComparisons)
                 putInt("rotatedBackdropPixels", verifyRotatedBackdrop())

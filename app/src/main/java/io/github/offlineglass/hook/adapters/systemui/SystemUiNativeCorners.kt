@@ -43,6 +43,10 @@ internal object SystemUiNativeCorners {
         val api = contract ?: return
         if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return
         runCatching {
+            val state = api.state.getInt(view)
+            val forced = (state and OVERRIDES.inv()) or FORCE_ON
+            // O(1) steady-state fast-path: already forced on and tracked, skip getOutline & reflection.
+            if (originals.containsKey(view) && state == forced) return
             outline.setEmpty()
             view.outlineProvider?.getOutline(view, outline)
             if (outline.isEmpty || !outline.getRect(bounds) || bounds.isEmpty ||
@@ -50,10 +54,7 @@ internal object SystemUiNativeCorners {
                 clear(view)
                 return
             }
-            val state = api.state.getInt(view)
-            val forced = (state and OVERRIDES.inv()) or FORCE_ON
             if (api.effective.invoke(view, forced) != true) return
-            if (originals.containsKey(view) && state == forced) return
             val node = api.renderNode.invoke(view) as RenderNode
             val nodeEnabled = api.getNode.invoke(node) as Boolean
             if (nodeEnabled && api.effective.invoke(view, state) == true) return

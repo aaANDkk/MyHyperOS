@@ -36,7 +36,6 @@ internal fun Modifier.managerGlasmioSource(scene: LayerBackdrop) =
 internal fun ManagerPage.glassSymbol(selected: Boolean) = when (this) {
     ManagerPage.HOME -> if (selected) SfSymbol.HouseFilled else SfSymbol.House
     ManagerPage.APPS -> SfSymbol.Layers
-    ManagerPage.SETTINGS -> SfSymbol.Gearshape
 }
 
 // Only the four symbols referenced by the sample tab row, including the filled home variant.

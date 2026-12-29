@@ -25,7 +25,13 @@ data class GlassConfig(
     val systemUiGlassStrength: Float = 1f,
     val systemUiShadeGlassStrength: Float = systemUiGlassStrength,
     val systemUiShadeRefractionRange: Float = 1f,
+    val systemUiShadeBackgroundScaleEnabled: Boolean = false,
     val systemUiShadeBackgroundScalePercent: Int = 100,
+    val systemUiHeaderGradientBlur: Boolean = false,
+    val systemUiUnifyFocusMediaTint: Boolean = false,
+    val systemUiMediaAmbientLight: Boolean = false,
+    val systemUiIslandAmbientLight: Boolean = false,
+    val systemUiAmbientLightColorOpt: Boolean = true,
     val systemUiShadeBackgroundBlendPercent: Int = 100,
     val systemUiGlassEnabled: Boolean = false,
     val systemUiShadeSoftGlass: Boolean = true,
@@ -73,6 +79,7 @@ data class GlassConfig(
     val homeDockHeightPercent: Float = 100f,
     val homeDockRadiusPercent: Float = 100f,
     val homeLargeFolderRadiusPercent: Float = 100f,
+    val homeWidgetRadiusPercent: Float = 100f,
     /** Folder, Dock and menu refraction; 100 preserves the previous material, 300 triples its displacement. */
     val homeGlassRefractionPercent: Float = 352.14737f,
     /** Corner radius as a percentage of the current bar/indicator height. */
@@ -268,11 +275,11 @@ data class GlassConfig(
         systemUiNotificationCornerPercent = if (systemUiNotificationCornerPercent.isFinite()) systemUiNotificationCornerPercent.coerceIn(0f, 200f) else 120f,
         systemUiShadeButtonBlur = if (systemUiShadeButtonBlur.isFinite())
             systemUiShadeButtonBlur.coerceIn(0f, 10000f) else 0f,
-        systemUiBlurFraction = 1f,
+        systemUiBlurFraction = if (systemUiBlurFraction.isFinite()) systemUiBlurFraction.coerceIn(0f, 2f) else 1f,
         systemUiGlassStrength = 1f,
         systemUiShadeGlassStrength = 1f,
         systemUiShadeRefractionRange = 1f,
-        systemUiShadeBackgroundScalePercent = 100,
+        systemUiShadeBackgroundScalePercent = systemUiShadeBackgroundScalePercent.coerceIn(0, 200),
         systemUiFusionPreviewCount = systemUiFusionPreviewCount.coerceIn(0, 4),
         lockShortcut = lockShortcut.normalized(),
         lockBlurPx = 0,
@@ -290,6 +297,7 @@ data class GlassConfig(
             homeGlassTintOpacity = if (homeGlassTintOpacity.isFinite()) homeGlassTintOpacity.coerceIn(0f, 100f) else 8f,
             homeGlassBlurRadius = if (homeGlassBlurRadius.isFinite()) homeGlassBlurRadius.coerceIn(0f, 16f) else 0f,
         homeLargeFolderRadiusPercent = if (homeLargeFolderRadiusPercent.isFinite()) homeLargeFolderRadiusPercent.coerceIn(0f, 200f) else 100f,
+        homeWidgetRadiusPercent = if (homeWidgetRadiusPercent.isFinite()) homeWidgetRadiusPercent.coerceIn(0f, 200f) else 100f,
         homeDockMarginPercent = if (homeDockMarginPercent.isFinite()) homeDockMarginPercent.coerceIn(0f, 100f) else 100f,
         homeMenuTintOpacity = if (homeMenuTintOpacity.isFinite()) homeMenuTintOpacity.coerceIn(0f, 100f) else 8f,
         homeMenuDimAmount = if (homeMenuDimAmount.isFinite()) homeMenuDimAmount.coerceIn(0f, 100f) else 0f,
@@ -342,7 +350,13 @@ data class GlassConfig(
         putFloat(ConfigContract.KEY_SYSTEM_UI_GLASS_STRENGTH, value.systemUiGlassStrength)
         putFloat(ConfigContract.KEY_SYSTEM_UI_SHADE_GLASS_STRENGTH, value.systemUiShadeGlassStrength)
         putFloat(ConfigContract.KEY_SYSTEM_UI_SHADE_REFRACTION_RANGE, value.systemUiShadeRefractionRange)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, value.systemUiShadeBackgroundScaleEnabled)
         putInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, value.systemUiShadeBackgroundScalePercent)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, value.systemUiHeaderGradientBlur)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, value.systemUiUnifyFocusMediaTint)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_MEDIA_AMBIENT_LIGHT, value.systemUiMediaAmbientLight)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_ISLAND_AMBIENT_LIGHT, value.systemUiIslandAmbientLight)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_AMBIENT_LIGHT_COLOR_OPT, value.systemUiAmbientLightColorOpt)
         putInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, value.systemUiShadeBackgroundBlendPercent)
         putFloat(ConfigContract.KEY_SYSTEM_UI_EXTRA_BLUR_RADIUS, value.systemUiExtraBlurRadius)
         putBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, value.systemUiShadeSoftGlass)
@@ -389,6 +403,7 @@ data class GlassConfig(
         putFloat(ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT, value.homeDockHeightPercent)
         putFloat(ConfigContract.KEY_HOME_DOCK_RADIUS_PERCENT, value.homeDockRadiusPercent)
         putFloat(ConfigContract.KEY_HOME_LARGE_FOLDER_RADIUS_PERCENT, value.homeLargeFolderRadiusPercent)
+        putFloat(ConfigContract.KEY_HOME_WIDGET_RADIUS_PERCENT, value.homeWidgetRadiusPercent)
         putFloat(ConfigContract.KEY_HOME_DOCK_MARGIN_PERCENT, value.homeDockMarginPercent)
         putFloat(ConfigContract.KEY_HOME_GLASS_REFRACTION_PERCENT, value.homeGlassRefractionPercent)
         putFloat(ConfigContract.KEY_CORNER_RADIUS_PERCENT, value.cornerRadiusPercent)
@@ -514,7 +529,13 @@ data class GlassConfig(
                 systemUiShadeGlassStrength = bundle.getFloat(ConfigContract.KEY_SYSTEM_UI_SHADE_GLASS_STRENGTH,
                     bundle.getFloat(ConfigContract.KEY_SYSTEM_UI_GLASS_STRENGTH, 1f)),
                 systemUiShadeRefractionRange = bundle.getFloat(ConfigContract.KEY_SYSTEM_UI_SHADE_REFRACTION_RANGE, 1f),
+                systemUiShadeBackgroundScaleEnabled = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE_ENABLED, false),
                 systemUiShadeBackgroundScalePercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, 100),
+                systemUiHeaderGradientBlur = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, false),
+                systemUiUnifyFocusMediaTint = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, false),
+                systemUiMediaAmbientLight = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_MEDIA_AMBIENT_LIGHT, false),
+                systemUiIslandAmbientLight = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_ISLAND_AMBIENT_LIGHT, false),
+                systemUiAmbientLightColorOpt = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_AMBIENT_LIGHT_COLOR_OPT, true),
                 systemUiShadeBackgroundBlendPercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, 100),
                 systemUiGlassEnabled = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_GLASS_ENABLED, true),
                 systemUiShadeSoftGlass = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, false),
@@ -561,6 +582,7 @@ data class GlassConfig(
                 homeDockHeightPercent = bundle.getFloat(ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT, 100f),
                 homeDockRadiusPercent = bundle.getFloat(ConfigContract.KEY_HOME_DOCK_RADIUS_PERCENT, 100f),
                 homeLargeFolderRadiusPercent = bundle.getFloat(ConfigContract.KEY_HOME_LARGE_FOLDER_RADIUS_PERCENT, 100f),
+                homeWidgetRadiusPercent = bundle.getFloat(ConfigContract.KEY_HOME_WIDGET_RADIUS_PERCENT, 100f),
                 homeDockMarginPercent = bundle.getFloat(ConfigContract.KEY_HOME_DOCK_MARGIN_PERCENT, 100f),
                 homeGlassRefractionPercent = bundle.getFloat(ConfigContract.KEY_HOME_GLASS_REFRACTION_PERCENT, bundle.getFloat(ConfigContract.KEY_HOME_FOLDER_REFRACTION_PERCENT, 100f)),
                 cornerRadiusPercent = bundle.getFloat(ConfigContract.KEY_CORNER_RADIUS_PERCENT, 50f),

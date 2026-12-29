@@ -67,16 +67,26 @@ internal object SystemUiNativePathGlass {
     private val sources = WeakHashMap<View, WeakReference<View>>()
     private val layers = WeakHashMap<View, Layer>()
     private val owners = WeakHashMap<RenderNode, Layer>()
+    private val dirtyViews = WeakHashMap<View, Boolean>()
     private val outline = Outline()
     private val rect = Rect()
     private var contract: Contract? = null
+    private var installed = false
     private var writingMode = false
+    val isWritingMode: Boolean get() = writingMode
     private var recordings = 0
     private var mediaAtlasBuilds = 0
     private val seen = sortedSetOf<String>()
 
+    fun markDirty(view: View) {
+        if (layers.containsKey(view) || tokens.containsKey(view)) dirtyViews[view] = true
+    }
+
+    fun consumeDirty(view: View): Boolean = dirtyViews.remove(view) == true
+
     fun install() {
-        if (android.os.Build.VERSION.SDK_INT < 34) return // PathIterator capability.
+        if (installed || android.os.Build.VERSION.SDK_INT < 34) return // PathIterator capability.
+        installed = true
         val hooks = mutableListOf<XC_MethodHook.Unhook>()
         runCatching {
             val api = Contract()
@@ -84,7 +94,7 @@ internal object SystemUiNativePathGlass {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (!onMain() || p.hasThrowable()) return
                     val view = p.thisObject as View
-                    val value = SystemUiControlBlend.publishedGlass(view, p.args[0] as? FloatArray)
+                    val value = p.args[0] as? FloatArray
                     if (value == null || value.size != TOKEN_SIZE || !value.all { it.isFinite() } ||
                         value[EDGE_WIDTH] <= 0f || value[EDGE_POWER] <= 0f) {
                         tokens.remove(view)
@@ -92,7 +102,11 @@ internal object SystemUiNativePathGlass {
                         return
                     }
                     val existing = tokens[view]
-                    if (existing == null || !existing.contentEquals(value)) tokens[view] = value.copyOf()
+                    if (existing == null || !existing.contentEquals(value)) {
+                        tokens[view] = value.copyOf()
+                        dirtyViews[view] = true
+                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
+                    }
                 }
             })
             hooks += XposedBridge.hookMethod(api.selectSource, object : XC_MethodHook() {
@@ -100,28 +114,55 @@ internal object SystemUiNativePathGlass {
                     if (!onMain() || p.hasThrowable()) return
                     val view = p.thisObject as View
                     val source = p.args[0] as? View
-                    if (source == null) sources.remove(view)
-                    else if (sources[view]?.get() !== source) sources[view] = WeakReference(source)
+                    if (source == null) {
+                        if (sources.remove(view) != null) dirtyViews[view] = true
+                    } else if (sources[view]?.get() !== source) {
+                        sources[view] = WeakReference(source)
+                        dirtyViews[view] = true
+                    }
                 }
             })
             hooks += XposedBridge.hookMethod(api.setMode, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     if (!onMain() || writingMode) return
-                    if (p.args[0] != BACKGROUND_MODE) drop(p.thisObject as View)
+                    val view = p.thisObject as View
+                    if (p.args[0] != BACKGROUND_MODE) {
+                        if (layers.containsKey(view)) drop(view)
+                    } else {
+                        // On expanded Super Island views, song changes or screen lock/unlock re-enable
+                        // mode=1 while the view is hidden. Drop any stale PATH_MODE layer immediately
+                        // so applyGeometry never stamps a Path outline onto a mode=1 view!
+                        if (SystemUiIslandExpanded.isTracked(view) && layers.containsKey(view)) {
+                            drop(view)
+                        }
+                        dirtyViews[view] = true
+                        SystemUiIslandExpanded.onBeforeRectangularBlur(view)
+                    }
+                }
+
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (!onMain() || writingMode || p.hasThrowable()) return
+                    val view = p.thisObject as View
+                    if (p.args[0] == BACKGROUND_MODE && SystemUiIslandExpanded.isTracked(view)) {
+                        SystemUiIslandExpanded.onNativeGlassStateChanged(view)
+                    }
                 }
             })
             hooks += XposedBridge.hookMethod(api.beginRecording, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!onMain() || owners.isEmpty() || p.hasThrowable()) return
+                    if (owners.isEmpty() || p.hasThrowable() || !onMain()) return
                     val layer = owners[p.thisObject] ?: return
                     val canvas = p.result as? RecordingCanvas ?: return
                     canvas.drawRenderNode(layer.node)
-                    if (recordings < Int.MAX_VALUE) recordings++
-                    seen += layer.role
+                    if (io.github.offlineglass.BuildConfig.DEBUG) {
+                        if (recordings < Int.MAX_VALUE) recordings++
+                        seen += layer.role
+                    }
                 }
             })
             contract = api
         }.onFailure { error ->
+            installed = false
             hooks.forEach { it.unhook() }
             SystemUiGlass.diagnostic("native path glass contract: ${error.javaClass.simpleName}: ${error.message}")
         }
@@ -132,10 +173,19 @@ internal object SystemUiNativePathGlass {
 
     fun hasLayer(view: View) = layers.containsKey(view)
     fun hasToken(view: View) = tokens.containsKey(view)
+    fun isRectangularNativeBlur(view: View): Boolean {
+        val api = contract ?: return false
+        return runCatching { (api.getMode.invoke(view) as? Int) == BACKGROUND_MODE }.getOrDefault(false)
+    }
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
 
-    fun update(view: View): Boolean {
+    fun update(
+        view: View,
+        radiusOverride: Float? = null,
+        sliderOverride: Boolean? = null,
+        clipBoundsPath: Boolean = false,
+    ): Boolean {
         val api = contract ?: return false
         val params = tokens[view]
         if (params == null || !view.isAttachedToWindow || !view.isShown || !view.isHardwareAccelerated ||
@@ -143,43 +193,113 @@ internal object SystemUiNativePathGlass {
             clear(view)
             return false
         }
-        val mode = api.getMode.invoke(view) as Int
         val existing = layers[view]
+        val isDirty = dirtyViews.remove(view) == true
+        // O(1) lossless steady-state fast-path for active static cards during 120Hz shade scroll.
+        // Skip for notification rows and dynamically morphing media_panel_bg (preservesNativeRadius)
+        // so animated bounds/radius changes never freeze on a prior frame's atlas.
+        if (existing != null && !isDirty && radiusOverride == null && sliderOverride == null &&
+            !SystemUiGlass.isNotificationBackground(view) && !SystemUiGlass.preservesNativeRadius(view) &&
+            existing.isSteady(
+                view.width,
+                view.height,
+                api.smallBlur.getInt(view),
+                api.bigBlur.getInt(view),
+                SystemUiGlass.currentConfigGeneration,
+                clipBoundsPath,
+            )
+        ) {
+            return true
+        }
+        val mode = api.getMode.invoke(view) as Int
         if (mode != BACKGROUND_MODE && !(mode == 0 && existing != null)) {
             clear(view)
             return false
         }
         outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
-        val nativeRadius = outline.radius
-        val launch = SystemUiGlass.launchShape(view)
-        val rectangular = outline.getRect(rect)
-        if (launch != null) rect.set(launch.left, 0, launch.left + launch.width, launch.height)
-        if ((!rectangular && launch == null) || rect.isEmpty || !nativeRadius.isFinite() ||
-            (nativeRadius <= 0f && launch == null && existing == null && !SystemUiControlGeometry.hasFusionRadius(view)) ||
+        var nativeRadius = outline.radius
+        val launch = if (radiusOverride == null) SystemUiGlass.launchShape(view) else null
+        var rectangular = outline.getRect(rect)
+        if (launch != null) {
+            rect.set(launch.left, 0, launch.left + launch.width, launch.height)
+        } else if (radiusOverride == null && SystemUiGlass.preservesNativeRadius(view) &&
+            view.width > 0 && view.height > 0 &&
+            (!rectangular || (rect.left == 0 && rect.top == 0 && (rect.right != view.width || rect.bottom != view.height)))) {
+            // media_panel_bg uses ViewOutlineProvider.BACKGROUND whose Drawable bounds lag
+            // setLeftTopRightBottom() by 1 frame during onPreDraw(); match QSCardItemView live size.
+            rect.set(0, 0, view.width, view.height)
+            rectangular = true
+        } else if (radiusOverride != null && (!rectangular || rect.isEmpty) && view.width > 0 && view.height > 0) {
+            rect.set(0, 0, view.width, view.height)
+            nativeRadius = radiusOverride
+            rectangular = true
+        } else if ((!rectangular || rect.isEmpty || !nativeRadius.isFinite() || nativeRadius <= 0f) &&
+            view.width > 0 && view.height > 0) {
+            // Control Center sliders keep their rounded outline on toggle_slider_inner
+            // while progress_bg owns the native MiGlass material pass.
+            val container = SystemUiGlass.sliderContainer(view)
+                ?: SystemUiGlass.sliderCompanion(view)?.let(SystemUiGlass::sliderContainer)
+            if (container != null && view.parent === container) {
+                outline.setEmpty()
+                container.outlineProvider?.getOutline(container, outline)
+                val containerRadius = outline.radius
+                if (containerRadius.isFinite() && containerRadius > 0f) {
+                    rect.set(0, 0, view.width, view.height)
+                    nativeRadius = containerRadius
+                    rectangular = true
+                }
+            }
+        }
+        if ((!rectangular && launch == null) || rect.isEmpty || (!nativeRadius.isFinite() && radiusOverride == null) ||
+            (radiusOverride == null && nativeRadius <= 0f && launch == null && existing == null && !SystemUiControlGeometry.hasFusionRadius(view)) ||
             rect.width() > ATLAS_LIMIT || rect.height() > ATLAS_LIMIT) {
             clear(view)
             return false
         }
         // A true circle has continuous curvature already.
-        if (SystemUiGlass.circular(view)) {
+        if (radiusOverride == null && SystemUiGlass.circular(view)) {
             clear(view)
             return false
         }
         val width = rect.width().toFloat()
         val height = rect.height().toFloat()
-        val radius = SystemUiMaterial.fittedRadius(width, height, launch?.topRadius ?:
-            SystemUiGlass.scaledCornerRadius(view, SystemUiControlGeometry.nativeCardRadius(view) ?: nativeRadius))
+        val radius = SystemUiMaterial.fittedRadius(
+            width,
+            height,
+            radiusOverride ?: launch?.topRadius ?: SystemUiGlass.scaledCornerRadius(
+                view,
+                SystemUiControlGeometry.nativeCardRadius(view) ?: nativeRadius,
+            ),
+        )
+        if (radius <= 0f) {
+            clear(view)
+            return false
+        }
         val bottomRadius = launch?.let { SystemUiMaterial.fittedRadius(width, height, it.bottomRadius) } ?: radius
         val layer = existing ?: Layer(api, api.getNode.invoke(view) as RenderNode, role(view))
         val source = sources[view]?.get()
         try {
-            layer.update(rect, radius, bottomRadius, SystemUiGlass.usesSliderCurve(view),
-                SystemUiGlass.preservesNativeRadius(view), params, source, api.smallBlur.getInt(view), api.bigBlur.getInt(view))
+            layer.update(
+                rect,
+                radius,
+                bottomRadius,
+                sliderOverride ?: SystemUiGlass.usesSliderCurve(view),
+                if (radiusOverride != null) false else SystemUiGlass.preservesNativeRadius(view),
+                params,
+                source,
+                api.smallBlur.getInt(view),
+                api.bigBlur.getInt(view),
+                clipBoundsPath,
+                view.width,
+                view.height,
+                SystemUiGlass.currentConfigGeneration,
+            )
             if (existing == null) {
                 layers[view] = layer
                 layer.host.get()?.let { owners[it] = layer }
                 view.invalidateOutline()
+                SystemUiGlass.sliderContainer(view)?.invalidateOutline()
             }
             if (mode == BACKGROUND_MODE) {
                 setMode(api, view, 0)
@@ -201,6 +321,7 @@ internal object SystemUiNativePathGlass {
         val layer = layers.remove(view) ?: return false
         layer.host.get()?.let(owners::remove)
         layer.release()
+        SystemUiIslandExpanded.onNativeGlassDropped(view)
         view.invalidateOutline()
         view.invalidate()
         return true
@@ -232,9 +353,20 @@ internal object SystemUiNativePathGlass {
         private var glasmioCurve = false
         private var sliderCurve = false
         private var preservesRadiusExtent = false
+        private var clipBounds = false
         private var source = WeakReference<View>(null)
         private var small = -1
         private var big = -1
+        private var lastViewW = -1
+        private var lastViewH = -1
+        private var lastConfigGen = -1
+
+        fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int,
+            clipBoundsPath: Boolean): Boolean =
+            viewW == lastViewW && viewH == lastViewH &&
+                small == smallBlur && big == bigBlur &&
+                lastConfigGen == configGen && clipBounds == clipBoundsPath &&
+                node.hasDisplayList() && glass.hasDisplayList()
 
         init {
             api.setMaterial.invoke(glass, BIONICS)
@@ -250,10 +382,21 @@ internal object SystemUiNativePathGlass {
         }
 
         fun update(rect: Rect, r: Float, bottom: Float, slider: Boolean, preserveRadiusExtent: Boolean,
-            params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int) {
+            params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int, clipBoundsPath: Boolean = false,
+            viewW: Int = -1, viewH: Int = -1, configGen: Int = -1) {
+            lastViewW = viewW
+            lastViewH = viewH
+            lastConfigGen = configGen
             val glasmio = SystemUiGlass.config?.systemUiGlasmioCurve == true
             val geometryChanged = glasmioCurve != glasmio || bounds != rect || radius != r || bottomRadius != bottom || sliderCurve != slider ||
-                preservesRadiusExtent != preserveRadiusExtent
+                preservesRadiusExtent != preserveRadiusExtent || clipBounds != clipBoundsPath
+            val width = rect.width()
+            val height = rect.height()
+            val rounded = r > 0f || bottom > 0f
+            val padX = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - width) / 2) else 0
+            val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
+            val glassWidth = width + 2 * padX
+            val glassHeight = height + 2 * padY
             val compositeChanged = geometryChanged || !node.hasDisplayList()
             val rerecord = compositeChanged || !glass.hasDisplayList() ||
                 params[EDGE_WIDTH] != last?.get(EDGE_WIDTH) || params[EDGE_POWER] != last?.get(EDGE_POWER)
@@ -272,13 +415,6 @@ internal object SystemUiNativePathGlass {
             }
             if (rerecord) {
                 if (role == "media_panel_bg" && io.github.offlineglass.BuildConfig.DEBUG) mediaAtlasBuilds++
-                val width = rect.width()
-                val height = rect.height()
-                val rounded = r > 0f || bottom > 0f
-                val padX = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - width) / 2) else 0
-                val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
-                val glassWidth = width + 2 * padX
-                val glassHeight = height + 2 * padY
                 val path = SystemUiGlassCurve.build(width.toFloat(), height.toFloat(), r, bottom, slider, preserveRadiusExtent, glasmio)
                 // Scale the actual curve for the atlas. Both nodes keep the same
                 // center in host space, including during asymmetric row expansion.
@@ -302,7 +438,14 @@ internal object SystemUiNativePathGlass {
                     // atlas. Apply fractional coverage to the finished material.
                     val canvas = node.beginRecording(width, height)
                     try {
-                        if (rounded && !edgeCoverage.clip(canvas, path, width, height)) canvas.clipPath(path)
+                        if (rounded) {
+                            if (clipBoundsPath) {
+                                canvas.clipPath(path)
+                                edgeCoverage.clip(canvas, path, width, height)
+                            } else if (!edgeCoverage.clip(canvas, path, width, height)) {
+                                canvas.clipPath(path)
+                            }
+                        }
                         canvas.drawRenderNode(glass)
                     } finally { node.endRecording() }
                 }
@@ -312,6 +455,7 @@ internal object SystemUiNativePathGlass {
                 glasmioCurve = glasmio
                 sliderCurve = slider
                 preservesRadiusExtent = preserveRadiusExtent
+                clipBounds = clipBoundsPath
             }
         }
     }

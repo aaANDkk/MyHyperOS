@@ -1,98 +1,78 @@
 package io.github.offlineglass.hook.adapters.systemui
 
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.RuntimeShader
-import android.graphics.Shader
-import android.view.View
+import android.os.Handler
+import android.os.Looper
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
-import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.WeakHashMap
 
-/** Keep MIUI's header fade on the destination canvas so children can still sample its backdrop. */
+/**
+ * Controls HyperOS 4 ShadeHeaderClipController native header gradient blur.
+ * The hot-path `drawChild` RuntimeShader clip hook was removed because MyHyperOS
+ * never runs in liquid-shade mode (`usesShadeLiquidGlass == false`).
+ */
 internal object SystemUiShadeHeader {
-    private var centerDraws = 0L
-    private var notificationDraws = 0L
-    val draws get() = "$centerDraws/$notificationDraws"
+    private val main = Handler(Looper.getMainLooper())
+    private val controllers = WeakHashMap<Any, Boolean>()
+    private var invalidateMethod: Method? = null
+    private var updateResourcesMethod: Method? = null
+    private var gradientSupportedField: Field? = null
+    val draws get() = "0/0"
 
     fun install(loader: ClassLoader) = runCatching {
         val owner = Class.forName("com.miui.systemui.shade.header.ShadeHeaderClipController", false, loader)
-        val parent = Class.forName("com.miui.interfaces.shade.DrawChildParent", false, loader)
-        val center = Class.forName("com.miui.systemui.controlcenter.container.ControlCenterContainer", false, loader)
-        require(parent.isInterface && parent.isAssignableFrom(center))
-        val draw = SystemUiMemberContract.unique(owner, "drawChild", Boolean::class.javaPrimitiveType,
-            parent, Canvas::class.java, View::class.java, Long::class.javaPrimitiveType)
-        val superDraw = SystemUiMemberContract.unique(parent, "superDrawChild", Boolean::class.javaPrimitiveType,
-            Canvas::class.java, View::class.java, Long::class.javaPrimitiveType)
-        val getView = SystemUiMemberContract.unique(parent, "getView", View::class.java)
         val gradient = SystemUiMemberContract.unique(owner, "getUseGradientBlur", Boolean::class.javaPrimitiveType)
-        val ratio = owner.getField("clipRatio")
-        val value = SystemUiMemberContract.unique(ratio.type, "getValue", Any::class.java)
-        val heightAnimator = owner.getField("heightAnimator")
-        val animator = heightAnimator.type.getField("animator")
-        val state = animator.type.getField("state").also { require(it.type == ratio.type) }
-        val gradientPaint = owner.getField("gradientPaint").also { require(it.type == Paint::class.java) }
-        val clipPaint = owner.getField("clipPaint").also { require(it.type == Paint::class.java) }
-        val gradientPercent = owner.getField("headerGradientHeight").getInt(null)
-        val mask = RuntimeShader(MASK)
-        val solid = LinearGradient(0f, 0f, 0f, 1f, Color.WHITE, Color.WHITE, Shader.TileMode.CLAMP)
-        var lastInput: Shader? = null
-        var lastHeight = -1f
-        var lastWidth = -1
-        var lastAlpha = -1
-        XposedBridge.hookMethod(draw, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
+        invalidateMethod = runCatching {
+            owner.getDeclaredMethod("invalidateContainers", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        }.getOrNull()
+        updateResourcesMethod = runCatching {
+            owner.getDeclaredMethod("updateResources").apply { isAccessible = true }
+        }.getOrNull()
+        gradientSupportedField = runCatching {
+            val compat = Class.forName("com.miui.systemui.util.MiBlurCompat", false, loader)
+            compat.getDeclaredField("gradientBlurSupported").apply { isAccessible = true }
+        }.getOrNull()
+
+        XposedBridge.hookMethod(gradient, object : XC_MethodHook() {
+            override fun afterHookedMethod(p: MethodHookParam) {
+                if (p.hasThrowable()) return
+                p.thisObject?.let { controllers[it] = true }
                 val config = SystemUiGlass.config ?: return
-                if (!config.enabled || !config.usesShadeLiquidGlass) return
-                val canvas = p.args[1] as Canvas
-                val child = p.args[2] as View
-                if (!canvas.isHardwareAccelerated || SystemUiScope.mode(child) != SystemUiScope.Mode.SHADE) return
-                if ((value.invoke(ratio.get(p.thisObject)) as Number).toFloat() == 0f) return
-                val host = getView.invoke(p.args[0]) as? View ?: return
-                val gradientEnabled = gradient.invoke(p.thisObject) == true
-                val paint = (if (gradientEnabled) gradientPaint else clipPaint).get(p.thisObject) as Paint
-                val animatedHeight = value.invoke(state.get(animator.get(heightAnimator.get(p.thisObject)))) as Number
-                val height = animatedHeight.toFloat() * (if (gradientEnabled) gradientPercent / 100f else 1f)
-                val save = canvas.save()
-                try {
-                    if (height > 0f && paint.alpha > 0) {
-                        val input = paint.shader ?: solid
-                        if (input !== lastInput) {
-                            mask.setInputShader("header", input)
-                            lastInput = input
-                        }
-                        if (height != lastHeight || host.width != lastWidth || paint.alpha != lastAlpha) {
-                            mask.setFloatUniform("edge", host.width.toFloat(), height, paint.alpha / 255f)
-                            lastHeight = height
-                            lastWidth = host.width
-                            lastAlpha = paint.alpha
-                        }
-                        // One draw keeps the backdrop filter's coordinate origin continuous
-                        // for a card straddling the animated bottom of the header.
-                        canvas.clipShader(mask)
-                    }
-                    p.result = superDraw.invoke(p.args[0], canvas, child, p.args[3])
-                    if (io.github.offlineglass.BuildConfig.DEBUG) {
-                        if (center.isInstance(p.args[0])) centerDraws++ else notificationDraws++
-                    }
-                } catch (e: InvocationTargetException) {
-                    p.throwable = e.targetException
-                } finally { canvas.restoreToCount(save) }
+                if (config.enabled && config.systemUiHeaderGradientBlur) {
+                    p.result = true
+                }
             }
         })
-        SystemUiGlass.diagnostic("shade header backdrop clip installed")
-    }.onFailure { SystemUiGlass.diagnostic("shade header clip contract: ${it.message}") }
 
-    // Equivalent coverage to the native DST_OUT rectangle within the header.
-    private const val MASK = """
-        uniform shader header;
-        uniform float3 edge;
-        half4 main(float2 p) {
-            float2 inside = clamp(min(p, edge.xy - p) + 0.5, 0.0, 1.0);
-            half keep = half(1.0 - inside.x * inside.y * edge.z * header.eval(p).a);
-            return half4(keep);
+        runCatching {
+            val start = SystemUiMemberContract.unique(owner, "start", Void.TYPE)
+            XposedBridge.hookMethod(start, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    if (!p.hasThrowable()) p.thisObject?.let { controllers[it] = true }
+                }
+            })
         }
-    """
+
+        SystemUiGlass.diagnostic("shade header gradient blur installed")
+    }.onFailure { SystemUiGlass.diagnostic("shade header gradient blur contract: ${it.message}") }
+
+    fun refresh() {
+        if (Looper.myLooper() !== Looper.getMainLooper()) {
+            main.post { refresh() }
+            return
+        }
+        val config = SystemUiGlass.config
+        if (config?.enabled == true && config.systemUiHeaderGradientBlur) {
+            runCatching {
+                val f = gradientSupportedField ?: return@runCatching
+                if (!f.getBoolean(null)) f.setBoolean(null, true)
+            }
+        }
+        controllers.keys.toList().forEach { controller ->
+            runCatching { updateResourcesMethod?.invoke(controller) }
+            runCatching { invalidateMethod?.invoke(controller, true) }
+        }
+    }
 }
