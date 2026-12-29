@@ -204,8 +204,9 @@ internal object SystemUiNativePathGlass {
         }
         val existing = layers[view]
         val isDirty = dirtyViews.remove(view) == true
+        val providerGen = SystemUiBlur.providerGeneration
         // O(1) lossless steady-state fast-path for active non-notification cards during 120Hz shade scroll:
-        // only triggers when a PATH_MODE layer already exists, no token/source/mode/outline/config/size/blur
+        // only triggers when a PATH_MODE layer already exists, no token/source/mode/outline/config/provider/size/blur
         // change occurred, and both HWUI display lists remain intact. Cold cards NEVER hit this branch.
         if (existing != null && !isDirty && radiusOverride == null && sliderOverride == null &&
             !SystemUiGlass.isNotificationBackground(view) &&
@@ -215,6 +216,7 @@ internal object SystemUiNativePathGlass {
                 api.smallBlur.getInt(view),
                 api.bigBlur.getInt(view),
                 SystemUiGlass.currentConfigGeneration,
+                providerGen,
                 clipBoundsPath,
             )
         ) {
@@ -291,9 +293,16 @@ internal object SystemUiNativePathGlass {
         }
         val bottomRadius = launch?.let { SystemUiMaterial.fittedRadius(width, height, it.bottomRadius) } ?: radius
         val layer = existing ?: Layer(api, api.getNode.invoke(view) as RenderNode, role(view))
-        val source = sources[view]?.get()
+        // Control Center secondary panels (e.g. media_panel_bg) sit after MainPanel and
+        // secondaryBlurProvider (which sets MiBackgroundBlurMode=1 with scaleRatio=0 in Bionics).
+        // Without an explicit chooseBackgroundBlurContainer, media_panel_bg refracts a different
+        // backdrop than media_player (controlCenterBlurProvider, scaleRatio=0.075), snapping at swap.
+        // Pin all Control Center PATH_MODE surfaces without an explicit source to the shared provider.
+        val source = sources[view]?.get() ?: if (SystemUiScope.inControlCenter(view)) {
+            SystemUiBlur.panelSource(view.rootView, null, notification = false)?.takeIf { it !== view }
+        } else null
         try {
-            layer.update(
+            val sourceChanged = layer.update(
                 rect,
                 radius,
                 bottomRadius,
@@ -307,6 +316,7 @@ internal object SystemUiNativePathGlass {
                 view.width,
                 view.height,
                 SystemUiGlass.currentConfigGeneration,
+                providerGen,
             )
             if (existing == null) {
                 layers[view] = layer
@@ -317,6 +327,8 @@ internal object SystemUiNativePathGlass {
             if (mode == BACKGROUND_MODE) {
                 setMode(api, view, 0)
                 check(api.getMode.invoke(view) == 0) { "Native rectangular pass still active" }
+                view.invalidate()
+            } else if (sourceChanged) {
                 view.invalidate()
             }
             return true
@@ -356,7 +368,7 @@ internal object SystemUiNativePathGlass {
     private class Layer(private val api: Contract, hostNode: RenderNode, val role: String) {
         val host = WeakReference(hostNode)
         val node = RenderNode("LiquidTab native glass composite")
-        private var glass = createGlassNode()
+        private val glass = RenderNode("LiquidTab native path glass")
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edgeCoverage = SystemUiEdgeCoverage(paddedMaterial = true)
         private var last: FloatArray? = null
@@ -372,23 +384,21 @@ internal object SystemUiNativePathGlass {
         private var big = -1
         private var lastViewW = -1
         private var lastViewH = -1
-        private var lastGlassW = -1
-        private var lastGlassH = -1
         private var lastConfigGen = -1
+        private var lastProviderGen = -1L
 
-        private fun createGlassNode(): RenderNode = RenderNode("LiquidTab native path glass").also {
-            api.setMaterial.invoke(it, BIONICS)
-            api.setNodeMode.invoke(it, PATH_MODE)
-            api.setSurface.invoke(it, PATH_SURFACE)
-        }
-
-        fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int, clipBoundsPath: Boolean): Boolean =
+        fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int,
+            providerGen: Long, clipBoundsPath: Boolean): Boolean =
             viewW == lastViewW && viewH == lastViewH &&
                 small == smallBlur && big == bigBlur &&
-                lastConfigGen == configGen && clipBounds == clipBoundsPath &&
+                lastConfigGen == configGen && lastProviderGen == providerGen &&
+                clipBounds == clipBoundsPath &&
                 node.hasDisplayList() && glass.hasDisplayList()
 
         init {
+            api.setMaterial.invoke(glass, BIONICS)
+            api.setNodeMode.invoke(glass, PATH_MODE)
+            api.setSurface.invoke(glass, PATH_SURFACE)
             api.useGlassPaint.invoke(paint, true)
             api.maxAtlas.invoke(paint, ATLAS_LIMIT, ATLAS_LIMIT)
         }
@@ -400,10 +410,11 @@ internal object SystemUiNativePathGlass {
 
         fun update(rect: Rect, r: Float, bottom: Float, slider: Boolean, preserveRadiusExtent: Boolean,
             params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int, clipBoundsPath: Boolean = false,
-            viewW: Int = -1, viewH: Int = -1, configGen: Int = -1) {
+            viewW: Int = -1, viewH: Int = -1, configGen: Int = -1, providerGen: Long = -1L): Boolean {
             lastViewW = viewW
             lastViewH = viewH
             lastConfigGen = configGen
+            lastProviderGen = providerGen
             val glasmio = SystemUiGlass.config?.systemUiGlasmioCurve == true
             val geometryChanged = glasmioCurve != glasmio || bounds != rect || radius != r || bottomRadius != bottom || sliderCurve != slider ||
                 preservesRadiusExtent != preserveRadiusExtent || clipBounds != clipBoundsPath
@@ -414,28 +425,15 @@ internal object SystemUiNativePathGlass {
             val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
             val glassWidth = width + 2 * padX
             val glassHeight = height + 2 * padY
-            // HyperOS HWUI MiDrawGlassPath (PATH_MODE=3) caches the GPU normal-map atlas texture
-            // per RenderNode. When an animated panel (e.g. media_panel_bg) shrinks from expanded
-            // to compact size, reusing the same RenderNode leaves the normal atlas UV anchored to
-            // the larger top-left extent until swap. Recreating the glass RenderNode on atlas size
-            // change forces a fresh, centered normal atlas matching the target card bit-for-bit.
-            val recreated = geometryChanged && lastGlassW > 0 && (glassWidth != lastGlassW || glassHeight != lastGlassH)
-            if (recreated) {
-                glass.discardDisplayList()
-                glass = createGlassNode()
-                last = null
-                source.clear()
-                small = -1
-                big = -1
-            }
-            val compositeChanged = geometryChanged || recreated || !node.hasDisplayList()
+            val compositeChanged = geometryChanged || !node.hasDisplayList()
             val rerecord = compositeChanged || !glass.hasDisplayList() ||
                 params[EDGE_WIDTH] != last?.get(EDGE_WIDTH) || params[EDGE_POWER] != last?.get(EDGE_POWER)
             if (last !== params) {
                 api.nodeToken.invoke(glass, params)
                 last = params
             }
-            if (source.get() !== nextSource) {
+            val sourceChanged = source.get() !== nextSource
+            if (sourceChanged) {
                 api.nodeSource.invoke(glass, nextSource?.let { api.getNode.invoke(it) })
                 source = WeakReference(nextSource)
             }
@@ -454,7 +452,7 @@ internal object SystemUiNativePathGlass {
                         setScale(glassWidth.toFloat() / width, glassHeight.toFloat() / height)
                     }, it)
                 }
-                if (geometryChanged || recreated) {
+                if (geometryChanged) {
                     glass.setPosition(-padX, -padY, width + padX, height + padY)
                     api.nodeClip.invoke(glass, -SAMPLE_PADDING, -SAMPLE_PADDING,
                         glassWidth + SAMPLE_PADDING, glassHeight + SAMPLE_PADDING)
@@ -487,9 +485,8 @@ internal object SystemUiNativePathGlass {
                 sliderCurve = slider
                 preservesRadiusExtent = preserveRadiusExtent
                 clipBounds = clipBoundsPath
-                lastGlassW = glassWidth
-                lastGlassH = glassHeight
             }
+            return sourceChanged
         }
     }
 }
