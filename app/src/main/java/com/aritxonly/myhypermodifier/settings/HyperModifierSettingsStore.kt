@@ -147,7 +147,7 @@ object HyperModifierSettingsStore {
             miHomeFloatingSelectionEnabled = p.getBoolean("mi_home_floating_selection_enabled", false),
             miHomeMiuixIconsEnabled = p.getBoolean("mi_home_miuix_icons_enabled", false),
             miHomeNavigationBadgesEnabled = p.getBoolean("mi_home_navigation_badges_enabled", true),
-            miHomeHiddenTabs = p.getInt(MiHomeNavigationPolicy.HIDDEN_TABS_KEY, 0),
+            miHomeHiddenTabs = p.getInt("mi_home_hidden_tabs", 0),
             xiaomiCommunityFloatingNavigationEnabled = p.getBoolean("xiaomi_community_floating_navigation_enabled", false),
             xiaomiCommunityMiuixIconsEnabled = p.getBoolean("xiaomi_community_miuix_icons_enabled", false),
             xiaomiCommunityMonochromeIconsEnabled = p.getBoolean("xiaomi_community_monochrome_icons_enabled", false),
@@ -225,7 +225,7 @@ object HyperModifierSettingsStore {
             .putBoolean("mi_home_floating_selection_enabled", value.miHomeFloatingSelectionEnabled)
             .putBoolean("mi_home_miuix_icons_enabled", value.miHomeMiuixIconsEnabled)
             .putBoolean("mi_home_navigation_badges_enabled", value.miHomeNavigationBadgesEnabled)
-            .putInt(MiHomeNavigationPolicy.HIDDEN_TABS_KEY, value.miHomeHiddenTabs)
+            .putInt("mi_home_hidden_tabs", value.miHomeHiddenTabs)
             .putBoolean("xiaomi_community_floating_navigation_enabled", value.xiaomiCommunityFloatingNavigationEnabled)
             .putBoolean("xiaomi_community_miuix_icons_enabled", value.xiaomiCommunityMiuixIconsEnabled)
             .putBoolean("xiaomi_community_monochrome_icons_enabled", value.xiaomiCommunityMonochromeIconsEnabled)

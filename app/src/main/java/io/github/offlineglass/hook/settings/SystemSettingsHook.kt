@@ -27,17 +27,19 @@ import java.util.zip.ZipFile
 internal object SystemSettingsHook {
     private const val SETTINGS_PKG = SystemSettingsConfig.PACKAGE_NAME
     private const val GMS_PKG = "com.google.android.gms"
-    private const val ASSET_DIR = "assets/settings_icons/"
+    private const val ASSET_DIR_FLAT = "assets/settings_icons/"
+    private const val ASSET_DIR_SKEUO = "assets/settings_icons_wujie/"
     // Icons are rendered at 200x200 px (2x supersampled over stock 100px @ xxhdpi=480dpi -> 33.33dp).
     private const val ICON_BITMAP_DENSITY = 960
 
     @Volatile private var installed = false
     @Volatile private var enabled = SystemSettingsConfig.DEFAULT_ENABLED
     @Volatile private var iconBeautify = SystemSettingsConfig.DEFAULT_ICON_BEAUTIFY
+    @Volatile private var iconStyle = SystemSettingsConfig.DEFAULT_ICON_STYLE
     @Volatile private var googleEntry = SystemSettingsConfig.DEFAULT_GOOGLE_ENTRY
     @Volatile private var isPad = false
     @Volatile private var moduleApkPath: String? = null
-    @Volatile private var idToAsset: SparseArray<String>? = null
+    @Volatile private var idToAssetName: SparseArray<String>? = null
 
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val mapLock = Any()
@@ -108,7 +110,7 @@ internal object SystemSettingsHook {
         installGoogleEntryHook(classLoader)
         XposedBridge.log(
             "MyHyperOS SystemSettingsHook installed (isPad=$isPad, apk=${moduleApkPath != null}, " +
-                "enabled=$enabled, icons=$iconBeautify, google=$googleEntry)",
+                "enabled=$enabled, icons=$iconBeautify, style=$iconStyle, google=$googleEntry)",
         )
     }
 
@@ -125,6 +127,9 @@ internal object SystemSettingsHook {
     private fun syncFrom(prefs: SharedPreferences) {
         enabled = prefs.getBoolean(SystemSettingsConfig.KEY_ENABLED, SystemSettingsConfig.DEFAULT_ENABLED)
         iconBeautify = prefs.getBoolean(SystemSettingsConfig.KEY_ICON_BEAUTIFY, SystemSettingsConfig.DEFAULT_ICON_BEAUTIFY)
+        iconStyle = SystemSettingsConfig.normalizeIconStyle(
+            prefs.getString(SystemSettingsConfig.KEY_ICON_STYLE, SystemSettingsConfig.DEFAULT_ICON_STYLE),
+        )
         googleEntry = prefs.getBoolean(SystemSettingsConfig.KEY_GOOGLE_ENTRY, SystemSettingsConfig.DEFAULT_GOOGLE_ENTRY)
     }
 
@@ -200,20 +205,20 @@ internal object SystemSettingsHook {
     }
 
     private fun ensureIdMap(res: Resources, sampleId: Int): SparseArray<String>? {
-        idToAsset?.let { return it }
+        idToAssetName?.let { return it }
         val pkg = runCatching { res.getResourcePackageName(sampleId) }.getOrNull() ?: return null
         if (pkg != SETTINGS_PKG) return null
         synchronized(mapLock) {
-            idToAsset?.let { return it }
+            idToAssetName?.let { return it }
             val map = SparseArray<String>(ICON_RESOURCE_NAMES.size)
             for (name in ICON_RESOURCE_NAMES) {
                 val id = res.getIdentifier(name, "drawable", SETTINGS_PKG)
                 if (id != 0) {
                     val assetName = if (name == "ic_my_device" && isPad) "ic_my_device_pad" else name
-                    map.put(id, "$ASSET_DIR$assetName.webp")
+                    map.put(id, assetName)
                 }
             }
-            idToAsset = map
+            idToAssetName = map
             XposedBridge.log("MyHyperOS SystemSettings icon map ready: ${map.size()} icons (isPad=$isPad)")
             return map
         }
@@ -221,10 +226,11 @@ internal object SystemSettingsHook {
 
     private fun resolveBeautifiedDrawable(res: Resources, resId: Int): BitmapDrawable? {
         val map = ensureIdMap(res, resId) ?: return null
-        val assetPath = map.get(resId) ?: return null
+        val assetName = map.get(resId) ?: return null
         val pkg = runCatching { res.getResourcePackageName(resId) }.getOrNull()
         if (pkg != SETTINGS_PKG) return null
-        val bitmap = loadBitmap(assetPath) ?: return null
+        val dir = if (iconStyle == SystemSettingsConfig.STYLE_SKEUOMORPHIC) ASSET_DIR_SKEUO else ASSET_DIR_FLAT
+        val bitmap = loadBitmap("$dir$assetName.webp") ?: return null
         return BitmapDrawable(res, bitmap)
     }
 

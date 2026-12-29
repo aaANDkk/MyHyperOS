@@ -78,6 +78,10 @@ internal object SystemUiNativePathGlass {
     private var mediaAtlasBuilds = 0
     private val seen = sortedSetOf<String>()
 
+    fun markDirty(view: View) {
+        if (layers.containsKey(view) || tokens.containsKey(view)) dirtyViews[view] = true
+    }
+
     fun consumeDirty(view: View): Boolean = dirtyViews.remove(view) == true
 
     fun install() {
@@ -130,12 +134,14 @@ internal object SystemUiNativePathGlass {
             })
             hooks += XposedBridge.hookMethod(api.beginRecording, object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!onMain() || owners.isEmpty() || p.hasThrowable()) return
+                    if (owners.isEmpty() || p.hasThrowable() || !onMain()) return
                     val layer = owners[p.thisObject] ?: return
                     val canvas = p.result as? RecordingCanvas ?: return
                     canvas.drawRenderNode(layer.node)
-                    if (recordings < Int.MAX_VALUE) recordings++
-                    seen += layer.role
+                    if (io.github.offlineglass.BuildConfig.DEBUG) {
+                        if (recordings < Int.MAX_VALUE) recordings++
+                        seen += layer.role
+                    }
                 }
             })
             contract = api
@@ -172,8 +178,25 @@ internal object SystemUiNativePathGlass {
             clear(view)
             return false
         }
-        val mode = api.getMode.invoke(view) as Int
         val existing = layers[view]
+        val isDirty = dirtyViews.remove(view) == true
+        // O(1) lossless steady-state fast-path for active non-notification cards during 120Hz shade scroll:
+        // only triggers when a PATH_MODE layer already exists, no token/source/mode/outline/config/size/blur
+        // change occurred, and both HWUI display lists remain intact. Cold cards NEVER hit this branch.
+        if (existing != null && !isDirty && radiusOverride == null && sliderOverride == null &&
+            !SystemUiGlass.isNotificationBackground(view) &&
+            existing.isSteady(
+                view.width,
+                view.height,
+                api.smallBlur.getInt(view),
+                api.bigBlur.getInt(view),
+                SystemUiGlass.currentConfigGeneration,
+                clipBoundsPath,
+            )
+        ) {
+            return true
+        }
+        val mode = api.getMode.invoke(view) as Int
         if (mode != BACKGROUND_MODE && !(mode == 0 && existing != null)) {
             clear(view)
             return false
@@ -246,6 +269,9 @@ internal object SystemUiNativePathGlass {
                 api.smallBlur.getInt(view),
                 api.bigBlur.getInt(view),
                 clipBoundsPath,
+                view.width,
+                view.height,
+                SystemUiGlass.currentConfigGeneration,
             )
             if (existing == null) {
                 layers[view] = layer
@@ -308,6 +334,15 @@ internal object SystemUiNativePathGlass {
         private var source = WeakReference<View>(null)
         private var small = -1
         private var big = -1
+        private var lastViewW = -1
+        private var lastViewH = -1
+        private var lastConfigGen = -1
+
+        fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int, clipBoundsPath: Boolean): Boolean =
+            viewW == lastViewW && viewH == lastViewH &&
+                small == smallBlur && big == bigBlur &&
+                lastConfigGen == configGen && clipBounds == clipBoundsPath &&
+                node.hasDisplayList() && glass.hasDisplayList()
 
         init {
             api.setMaterial.invoke(glass, BIONICS)
@@ -323,7 +358,11 @@ internal object SystemUiNativePathGlass {
         }
 
         fun update(rect: Rect, r: Float, bottom: Float, slider: Boolean, preserveRadiusExtent: Boolean,
-            params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int, clipBoundsPath: Boolean = false) {
+            params: FloatArray, nextSource: View?, smallBlur: Int, bigBlur: Int, clipBoundsPath: Boolean = false,
+            viewW: Int = -1, viewH: Int = -1, configGen: Int = -1) {
+            lastViewW = viewW
+            lastViewH = viewH
+            lastConfigGen = configGen
             val glasmio = SystemUiGlass.config?.systemUiGlasmioCurve == true
             val geometryChanged = glasmioCurve != glasmio || bounds != rect || radius != r || bottomRadius != bottom || sliderCurve != slider ||
                 preservesRadiusExtent != preserveRadiusExtent || clipBounds != clipBoundsPath

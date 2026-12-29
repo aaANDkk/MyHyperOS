@@ -40,6 +40,8 @@ final class HeadsUpBottomMarginHooks {
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static Field contractedChildField;
     private static Field minContractedHeightField;
+    private static volatile int cachedContentId = -1;
+    private static volatile int cachedActionTargetId = -1;
 
     private HeadsUpBottomMarginHooks() {
     }
@@ -170,10 +172,16 @@ final class HeadsUpBottomMarginHooks {
 
     private static void applyContentView(ViewGroup content, boolean customize) {
         Resources resources = content.getResources();
-        int contentId = resources.getIdentifier(
-                "row_icon_and_main", "id", SYSTEM_UI_PACKAGE);
-        int actionTargetId = resources.getIdentifier(
-                "notification_action_list_margin_target", "id", SYSTEM_UI_PACKAGE);
+        int contentId = cachedContentId;
+        if (contentId < 0) {
+            contentId = resources.getIdentifier("row_icon_and_main", "id", SYSTEM_UI_PACKAGE);
+            cachedContentId = contentId;
+        }
+        int actionTargetId = cachedActionTargetId;
+        if (actionTargetId < 0) {
+            actionTargetId = resources.getIdentifier("notification_action_list_margin_target", "id", SYSTEM_UI_PACKAGE);
+            cachedActionTargetId = actionTargetId;
+        }
         if (contentId == 0) return;
         int marginPx = Math.round(ModuleSettings.headsUpBottomMarginDp
                 * resources.getDisplayMetrics().density);

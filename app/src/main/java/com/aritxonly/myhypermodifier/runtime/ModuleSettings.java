@@ -259,7 +259,7 @@ final class ModuleSettings {
             miHomeFloatingSelectionEnabled = v.getBoolean("mi_home_floating_selection_enabled", false);
             miHomeMiuixIconsEnabled = v.getBoolean("mi_home_miuix_icons_enabled", false);
             miHomeNavigationBadgesEnabled = v.getBoolean("mi_home_navigation_badges_enabled", true);
-            miHomeHiddenTabs = v.getInt(MiHomeNavigationPolicy.HIDDEN_TABS_KEY, 0);
+            miHomeHiddenTabs = v.getInt("mi_home_hidden_tabs", 0);
             xiaomiCommunityFloatingNavigationEnabled = v.getBoolean("xiaomi_community_floating_navigation_enabled", false);
             xiaomiCommunityMiuixIconsEnabled = v.getBoolean("xiaomi_community_miuix_icons_enabled", false);
             xiaomiCommunityMonochromeIconsEnabled = v.getBoolean("xiaomi_community_monochrome_icons_enabled", false);

@@ -1,62 +1,44 @@
 package com.aritxonly.myhypermodifier;
 
 import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.Choreographer;
 
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * Clean, lazy dispatcher for merged HyperModifier third-party bottom bars and 4 SystemUI/AOD hooks.
+ * Clean, lazy, zero-extra-thread dispatcher for the 10 active HyperModifier third-party
+ * bottom-bar apps (XHS, QQ, Alipay, Douyin Lite, Kuaishou, Kuaishou Lite, PiliPlus,
+ * Douyin Mall, NIO, Mi Music) and the 4 active SystemUI/AOD enhancements.
  * Disabled apps and disabled SystemUI enhancements install ZERO hooks.
  */
 public final class HyperModifierEntry {
     private static final String TAG = "MyHyperOS-HM";
     private static final String PREFS_NAME = "modifier_settings";
     private static final AtomicBoolean SYSTEM_UI_SCHEDULED = new AtomicBoolean();
+    private static final AtomicBoolean SYSTEM_UI_INITIALIZED = new AtomicBoolean();
     private static final AtomicBoolean SYSTEM_UI_LISTENER_BOUND = new AtomicBoolean();
-    private static final ScheduledExecutorService WORKER =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "MyHyperOS-HM-SystemUI");
-                t.setDaemon(true);
-                return t;
-            });
 
     private HyperModifierEntry() {}
 
     private static boolean isThirdPartyAppEnabled(String pkg) {
         if (!ModuleSettings.moduleHooksEnabled) return false;
         return switch (pkg) {
-            case ModuleScopePackage.WECHAT -> ModuleSettings.weChatFloatingNavigationEnabled;
+            case ModuleScopePackage.XHS -> ModuleSettings.xhsFloatingNavigationEnabled;
             case ModuleScopePackage.QQ -> ModuleSettings.qqFloatingNavigationEnabled;
             case ModuleScopePackage.ALIPAY -> ModuleSettings.alipayFloatingNavigationEnabled;
-            case ModuleScopePackage.DOUYIN -> ModuleSettings.douyinFloatingNavigationEnabled;
             case ModuleScopePackage.DOUYIN_LITE -> ModuleSettings.douyinLiteFloatingNavigationEnabled;
             case ModuleScopePackage.KUAISHOU -> ModuleSettings.kuaishouFloatingNavigationEnabled;
             case ModuleScopePackage.KUAISHOU_LITE -> ModuleSettings.kuaishouLiteFloatingNavigationEnabled;
-            case ModuleScopePackage.XHS -> ModuleSettings.xhsFloatingNavigationEnabled;
-            case ModuleScopePackage.BILIBILI -> ModuleSettings.bilibiliFloatingNavigationEnabled;
             case ModuleScopePackage.PILIPLUS -> ModuleSettings.piliPlusFloatingNavigationEnabled;
-            case ModuleScopePackage.TAOBAO -> ModuleSettings.taobaoFloatingNavigationEnabled;
-            case ModuleScopePackage.JINGDONG -> ModuleSettings.jingdongFloatingNavigationEnabled;
-            case ModuleScopePackage.PINDUODUO -> ModuleSettings.pinduoduoFloatingNavigationEnabled;
             case ModuleScopePackage.DOUYIN_MALL -> ModuleSettings.douyinMallFloatingNavigationEnabled;
-            case ModuleScopePackage.CAINIAO -> ModuleSettings.cainiaoFloatingNavigationEnabled;
-            case ModuleScopePackage.AMAP -> ModuleSettings.amapFloatingNavigationEnabled;
             case ModuleScopePackage.NIO -> ModuleSettings.nioFloatingNavigationEnabled;
-            case ModuleScopePackage.QQ_MUSIC -> ModuleSettings.qqMusicFloatingNavigationEnabled;
-            case ModuleScopePackage.SPOTIFY -> ModuleSettings.spotifyFloatingNavigationEnabled;
             case ModuleScopePackage.MI_MUSIC -> ModuleSettings.miMusicFloatingNavigationEnabled;
-            case ModuleScopePackage.XIAOMI_HEALTH -> ModuleSettings.xiaomiHealthFloatingNavigationEnabled;
-            case ModuleScopePackage.MI_HOME -> ModuleSettings.miHomeFloatingNavigationEnabled;
-            case ModuleScopePackage.XIAOMI_COMMUNITY -> ModuleSettings.xiaomiCommunityFloatingNavigationEnabled;
-            case ModuleScopePackage.MARKET -> ModuleSettings.marketFloatingNavigationEnabled;
             default -> false;
         };
     }
@@ -64,8 +46,16 @@ public final class HyperModifierEntry {
     public static void onPackageLoaded(XposedModule module, XposedModuleInterface.PackageLoadedParam param) {
         String pkg = param.getPackageName();
         String proc = Application.getProcessName();
-        if (!ModuleScopePackage.PACKAGES.contains(pkg) || !pkg.equals(proc)) return;
+        if (!pkg.equals(proc)) return;
         if (ModuleScopePackage.SYSTEM_UI.equals(pkg) || ModuleScopePackage.PLUGIN.equals(pkg)) return;
+
+        // Only bind prefs and install early hooks for active HyperModifier third-party targets.
+        boolean earlyTarget = ModuleScopePackage.MI_MUSIC.equals(pkg)
+                || KuaishouHooks.isTarget(pkg)
+                || XhsHooks.isTarget(pkg)
+                || ModuleScopePackage.QQ.equals(pkg)
+                || ModuleScopePackage.DOUYIN_MALL.equals(pkg);
+        if (!earlyTarget) return;
 
         bindPrefs(module);
         if (!isThirdPartyAppEnabled(pkg)) return;
@@ -77,19 +67,16 @@ public final class HyperModifierEntry {
             installSafely(pkg, "快手悬浮底栏提前注入", () -> KuaishouHooks.install(module, cl, pkg));
         } else if (XhsHooks.isTarget(pkg)) {
             installSafely(pkg, "小红书悬浮底栏提前注入", () -> XhsHooks.install(module, cl, pkg));
-        } else if (ModuleScopePackage.QQ_MUSIC.equals(pkg)) {
-            installSafely(pkg, "QQ音乐悬浮底栏提前注入", () -> QQMusicHooks.install(module, cl));
-        } else if (SocialHooks.isTarget(pkg)) {
-            installSafely(pkg, "微信/QQ悬浮底栏提前注入", () -> SocialHooks.install(module, cl, pkg));
-        } else if (EcommerceHooks.isTarget(pkg)) {
-            installSafely(pkg, "电商应用悬浮底栏提前注入", () -> EcommerceHooks.install(module, cl, pkg));
+        } else if (ModuleScopePackage.QQ.equals(pkg)) {
+            installSafely(pkg, "QQ悬浮底栏提前注入", () -> SocialHooks.install(module, cl, pkg));
+        } else if (ModuleScopePackage.DOUYIN_MALL.equals(pkg)) {
+            installSafely(pkg, "抖音商城悬浮底栏提前注入", () -> EcommerceHooks.install(module, cl, pkg));
         }
     }
 
     public static void onPackageReady(XposedModule module, XposedModuleInterface.PackageReadyParam param) {
         String pkg = param.getPackageName();
         String proc = Application.getProcessName();
-        if (!ModuleScopePackage.PACKAGES.contains(pkg)) return;
 
         if (ModuleScopePackage.SYSTEM_UI.equals(pkg)) {
             if (!pkg.equals(proc)) return;
@@ -97,10 +84,20 @@ public final class HyperModifierEntry {
             scheduleSystemUiHooks(module, param.getClassLoader());
             return;
         }
-        if (ModuleScopePackage.PLUGIN.equals(pkg)) return;
+        if (ModuleScopePackage.PLUGIN.equals(pkg) || !pkg.equals(proc)) return;
 
-        // Only run in main UI process for third-party bottom bars
-        if (!pkg.equals(proc)) return;
+        // Active HyperModifier third-party targets only (all others use LiquidTab's original engine).
+        boolean activeTarget = ModuleScopePackage.XHS.equals(pkg)
+                || ModuleScopePackage.QQ.equals(pkg)
+                || ModuleScopePackage.ALIPAY.equals(pkg)
+                || ModuleScopePackage.DOUYIN_LITE.equals(pkg)
+                || KuaishouHooks.isTarget(pkg)
+                || ModuleScopePackage.PILIPLUS.equals(pkg)
+                || ModuleScopePackage.DOUYIN_MALL.equals(pkg)
+                || ModuleScopePackage.NIO.equals(pkg)
+                || ModuleScopePackage.MI_MUSIC.equals(pkg);
+        if (!activeTarget) return;
+
         bindPrefs(module);
         if (!isThirdPartyAppEnabled(pkg)) return;
         ClassLoader cl = param.getClassLoader();
@@ -109,36 +106,20 @@ public final class HyperModifierEntry {
             installSafely(pkg, "蔚来底栏", () -> NioHooks.install(module));
         } else if (ModuleScopePackage.MI_MUSIC.equals(pkg)) {
             installSafely(pkg, "小米音乐底栏", () -> MusicHooks.install(module, cl));
-        } else if (SocialHooks.isTarget(pkg)) {
-            installSafely(pkg, "微信/QQ底栏", () -> SocialHooks.install(module, cl, pkg));
+        } else if (ModuleScopePackage.QQ.equals(pkg)) {
+            installSafely(pkg, "QQ底栏", () -> SocialHooks.install(module, cl, pkg));
         } else if (ModuleScopePackage.PILIPLUS.equals(pkg)) {
             installSafely(pkg, "PiliPlus底栏", () -> PiliPlusHooks.install(module, cl));
-        } else if (EcommerceHooks.isTarget(pkg)) {
-            installSafely(pkg, "电商底栏", () -> EcommerceHooks.install(module, cl, pkg));
+        } else if (ModuleScopePackage.DOUYIN_MALL.equals(pkg)) {
+            installSafely(pkg, "抖音商城底栏", () -> EcommerceHooks.install(module, cl, pkg));
         } else if (ModuleScopePackage.ALIPAY.equals(pkg)) {
             installSafely(pkg, "支付宝底栏", () -> AlipayHooks.install(module, cl));
-        } else if (ModuleScopePackage.DOUYIN.equals(pkg) || ModuleScopePackage.DOUYIN_LITE.equals(pkg)) {
-            installSafely(pkg, "抖音底栏", () -> DouyinHooks.install(module, cl, pkg));
+        } else if (ModuleScopePackage.DOUYIN_LITE.equals(pkg)) {
+            installSafely(pkg, "抖音极速版底栏", () -> DouyinHooks.install(module, cl, pkg));
         } else if (KuaishouHooks.isTarget(pkg)) {
             installSafely(pkg, "快手底栏", () -> KuaishouHooks.install(module, cl, pkg));
         } else if (XhsHooks.isTarget(pkg)) {
             installSafely(pkg, "小红书底栏", () -> XhsHooks.install(module, cl, pkg));
-        } else if (ModuleScopePackage.QQ_MUSIC.equals(pkg)) {
-            installSafely(pkg, "QQ音乐底栏", () -> QQMusicHooks.install(module, cl));
-        } else if (ModuleScopePackage.XIAOMI_HEALTH.equals(pkg)) {
-            installSafely(pkg, "小米运动健康底栏", () -> XiaomiHealthHooks.install(module, cl));
-        } else if (ModuleScopePackage.MARKET.equals(pkg)) {
-            installSafely(pkg, "小米应用商店底栏", () -> MarketHooks.install(module, cl));
-        } else if (ModuleScopePackage.MI_HOME.equals(pkg)) {
-            installSafely(pkg, "米家底栏", () -> MiHomeHooks.install(module, cl));
-        } else if (ModuleScopePackage.AMAP.equals(pkg)) {
-            installSafely(pkg, "高德地图底栏", () -> AmapHooks.install(module, cl));
-        } else if (ModuleScopePackage.SPOTIFY.equals(pkg)) {
-            installSafely(pkg, "Spotify底栏", () -> SpotifyHooks.install(module, cl));
-        } else if (ModuleScopePackage.BILIBILI.equals(pkg)) {
-            installSafely(pkg, "哔哩哔哩底栏", () -> BilibiliHooks.install(module, cl));
-        } else if (ModuleScopePackage.XIAOMI_COMMUNITY.equals(pkg)) {
-            installSafely(pkg, "小米社区底栏", () -> XiaomiCommunityHooks.install(module, cl));
         }
     }
 
@@ -170,7 +151,9 @@ public final class HyperModifierEntry {
 
     private static void scheduleSystemUiHooks(XposedModule module, ClassLoader cl) {
         if (cl == null || !SYSTEM_UI_SCHEDULED.compareAndSet(false, true)) return;
-        Runnable install = () -> {
+        Handler mainHandler = new Handler(Looper.getMainLooper());
+        Runnable installOnce = () -> {
+            if (!SYSTEM_UI_INITIALIZED.compareAndSet(false, true)) return;
             bindPrefs(module);
             installEnabledSystemUiHooks(module, cl);
             if (SYSTEM_UI_LISTENER_BOUND.compareAndSet(false, true)) {
@@ -178,12 +161,15 @@ public final class HyperModifierEntry {
                 Log.i(TAG, "Bound lazy HyperModifier SystemUI hook installer");
             }
         };
+        mainHandler.postDelayed(installOnce, 8000L);
         try {
-            WORKER.schedule(install, 8000L, TimeUnit.MILLISECONDS);
-            Choreographer.getInstance().postFrameCallback(
-                    frame -> WORKER.schedule(install, 300L, TimeUnit.MILLISECONDS));
-        } catch (Throwable error) {
-            WORKER.schedule(install, 500L, TimeUnit.MILLISECONDS);
+            Choreographer.getInstance().postFrameCallback(frame -> {
+                mainHandler.removeCallbacks(installOnce);
+                mainHandler.postDelayed(installOnce, 300L);
+            });
+        } catch (Throwable ignored) {
+            mainHandler.removeCallbacks(installOnce);
+            mainHandler.postDelayed(installOnce, 500L);
         }
     }
 

@@ -35,6 +35,7 @@ internal object LockscreenShortcutGlassHooks {
         !ModuleSettings.disableShadeGlassHooks && ModuleSettings.lockscreenShortcutSoftGlassEnabled
 
     @JvmStatic fun install(module: XposedModule, loader: ClassLoader) {
+        if (installed) return
         val type = Class.forName("com.android.keyguard.shortcut.MiuiShortcutController", false, loader)
         action = type.getDeclaredMethod("onSystemUIAction\$1", Bundle::class.java, String::class.java).apply { isAccessible = true }
         stateDelegate = type.getDeclaredField("statusBarStateController\$delegate").apply { isAccessible = true }

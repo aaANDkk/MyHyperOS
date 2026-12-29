@@ -46,11 +46,10 @@ internal object SystemUiHeadsUp {
         val state = SystemUiMemberContract.unique(row, "isHeadsUpState", Boolean::class.javaPrimitiveType)
         owner = normal
         isHeadsUp = state
-        // MyHyperOS perf: skip SystemUiHeadsUpShadow (liquid-glass-only shadow hook).
+        // MyHyperOS perf: skip SystemUiHeadsUpShadow & installPalette (both are liquid-glass-only;
+        // skipping installPalette avoids hooking View.clearMiBackgroundBlendColor globally).
         runCatching { installMiniWindow(row, normal) }
             .onFailure { SystemUiGlass.diagnostic("heads-up mini window contract: ${it.message}") }
-        runCatching { installPalette(row.classLoader, normal.type) }
-            .onFailure { SystemUiGlass.diagnostic("heads-up material contract: ${it.message}") }
     }
 
     private fun installMiniWindow(row: Class<*>, normal: Field) {

@@ -4,7 +4,7 @@
 -keepattributes *Annotation*
 
 -keep class io.github.offlineglass.hook.HookEntry { *; }
--keep class !io.github.offlineglass.hook.adapters.systemui.**,!io.github.offlineglass.hook.adapters.bilibili_island.**,io.github.offlineglass.hook.** { *; }
+-keep class !io.github.offlineglass.hook.adapters.systemui.**,io.github.offlineglass.hook.** { *; }
 -keep class io.github.offlineglass.config.SettingsProvider { *; }
 -keep class io.github.offlineglass.config.ConfigRequestReceiver { *; }
 -keep class io.github.offlineglass.hook.ModernHookEntry { public <init>(); *; }

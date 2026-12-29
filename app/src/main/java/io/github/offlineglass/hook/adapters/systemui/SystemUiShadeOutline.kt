@@ -48,13 +48,9 @@ internal object SystemUiShadeOutline {
                 Boolean::class.javaPrimitiveType, Outline::class.java)
             XposedBridge.hookMethod(publish, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (Looper.myLooper() != Looper.getMainLooper()) return
+                    if (bindings.isEmpty()) return
                     val config = SystemUiGlass.config ?: return
-                    if (!config.enabled) return
-                    SystemUiVolumeContour.outline(p.thisObject as RenderNode)?.let {
-                        p.args[0] = it
-                        return
-                    }
+                    if (!config.enabled || Looper.myLooper() != Looper.getMainLooper()) return
                     val binding = bindings[p.thisObject] ?: return
                     val surface = binding.surface.get() ?: return
                     if (!config.lockEnabled && SystemUiGlass.modeFor(surface) == SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION) return
@@ -78,23 +74,14 @@ internal object SystemUiShadeOutline {
                         return
                     }
                     if (!source.getRect(binding.rect) || binding.rect.isEmpty) return
+                    // Notify NativePathGlass whenever native outline geometry changes.
+                    SystemUiNativePathGlass.markDirty(surface)
                     // This is the size published by the notification-group animator,
                     // before the layer's corner radius is adjusted by the module.
                     if (host === surface && SystemUiGlass.isNotificationBackground(surface)) {
                         SystemUiGlass.publishNotificationOutline(surface, binding.rect.bottom, source.radius)
                     }
-                    val volumeHost = SystemUiVolumeContour.hostOf(host)
-                    if (volumeHost != null) {
-                        // HWUI's native blur consumes a rectangular outline. Its
-                        // enclosing RenderNode clip supplies the exact visible curve.
-                        val nativeRadius = if (SystemUiGlass.circular(surface))
-                            minOf(binding.rect.width(), binding.rect.height()) * .5f else 0f
-                        binding.output.setRoundRect(binding.rect, nativeRadius)
-                        binding.output.alpha = source.alpha
-                        p.args[0] = binding.output
-                        return
-                    }
-                    if (SystemUiGlass.isNativeSdfMorph(surface) && !SystemUiSecondaryRadius.active(surface)) return
+                    if (SystemUiGlass.isNativeSdfMorph(surface)) return
                     // Never publish a non-rectangular path outline while HWUI's native
                     // rectangular blur/glass pass (BACKGROUND_MODE=1) is still active on
                     // the surface; doing so degrades HyperOS 4 MiGlass to plain blur.
@@ -137,7 +124,6 @@ internal object SystemUiShadeOutline {
                 }
             })
             getNode = getter
-            SystemUiVolumeContour.install(getter)
         }.onFailure { SystemUiGlass.diagnostic("shade outline contract: ${it.message}") }
     }
 

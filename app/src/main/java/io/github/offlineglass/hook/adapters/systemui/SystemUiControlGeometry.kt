@@ -152,15 +152,12 @@ internal object SystemUiControlGeometry {
 
     fun percent(view: View): Float? {
         if (compactNetwork(view)) return overrides["radius:1x1"]
-        if (roles[view] == "fusion" && SystemUiFusionLayout.isExpanded(view)) {
-            return overrides[ControlCenterLayout.EXPANDED_CARD_RADIUS_GROUP]
-        }
         roles[view]?.takeIf { it.startsWith(ControlCenterStack.PREFIX) || ControlCenterStack.isDetailCornerGroup(it) }?.let {
             return ControlCenterLayout.cornerOverride(overrides, it)
         }
         if (overrides.isEmpty() || SystemUiScope.mainPanel(view) == null) return null
         return key(view)?.let { ControlCenterLayout.cornerOverride(overrides, it, wideTiles.containsKey(view),
-            compactFusion.containsKey(view), SystemUiMediaCardCorners.isWide(view), SystemUiFusionLayout.isExpanded(view)) }
+            compactFusion.containsKey(view), SystemUiMediaCardCorners.isWide(view), false) }
     }
 
     fun horizontalButtonPercent(): Float? =

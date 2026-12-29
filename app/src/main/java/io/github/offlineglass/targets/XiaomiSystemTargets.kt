@@ -43,12 +43,24 @@ internal object XiaomiSystemTargets {
         java.io.File(directory, "miui-framework.jar").isFile
     }
 
-    private fun readProperty(name: String): String = runCatching {
-        val process = ProcessBuilder("/system/bin/getprop", name).start()
-        try {
-            process.inputStream.bufferedReader().use { it.readLine()?.trim().orEmpty() }
-        } finally {
-            process.destroy()
+    private val systemPropGet by lazy {
+        runCatching {
+            Class.forName("android.os.SystemProperties")
+                .getMethod("get", String::class.java, String::class.java)
+        }.getOrNull()
+    }
+
+    private fun readProperty(name: String): String {
+        systemPropGet?.let { getter ->
+            runCatching { getter.invoke(null, name, "") as? String }.getOrNull()?.let { return it.trim() }
         }
-    }.getOrDefault("")
+        return runCatching {
+            val process = ProcessBuilder("/system/bin/getprop", name).start()
+            try {
+                process.inputStream.bufferedReader().use { it.readLine()?.trim().orEmpty() }
+            } finally {
+                process.destroy()
+            }
+        }.getOrDefault("")
+    }
 }

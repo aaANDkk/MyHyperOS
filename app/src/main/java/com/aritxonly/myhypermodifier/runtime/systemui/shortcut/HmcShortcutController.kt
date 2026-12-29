@@ -34,6 +34,7 @@ internal class HmcShortcutController(
     private var failure = false
     private var diameter = 0
     private var wanted = false
+    private var discsHidden = true
     private var renderObserved = false
     private val dress: (ImageView) -> Unit = { material.material(it) }
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
@@ -89,16 +90,19 @@ internal class HmcShortcutController(
     // HMC updateDiscs, without the mini-player's squeeze/holdButtons behaviour. The lockscreen's
     // own button transforms/fades remain authoritative; there is no second animation clock.
     private fun updateDiscs() {
-        val d = diameter
-        val frame = (d * 1.6f).toInt()
         val onKeyguard = locked()
         if (!onKeyguard) {
+            if (discsHidden) return
             for (side in 0..1) {
                 iconScales[side].restore()
                 discs[side]?.let { if (it.visibility != View.GONE) it.visibility = View.GONE }
             }
+            discsHidden = true
             return
         }
+        discsHidden = false
+        val d = diameter
+        val frame = (d * 1.6f).toInt()
         val parent = discParent()
         discToScreen.reset()
         parent.transformMatrixToGlobal(discToScreen)

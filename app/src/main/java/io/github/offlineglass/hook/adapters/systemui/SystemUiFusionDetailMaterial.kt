@@ -277,7 +277,7 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
 
         val stateChanged = object : XC_MethodHook() {
             override fun afterHookedMethod(p: MethodHookParam) {
-                if (p.hasThrowable() || !connected || SystemUiNativePathGlass.isWritingMode || !onMain()) return
+                if (p.hasThrowable() || !connected || (miHome && bindings.isEmpty()) || SystemUiNativePathGlass.isWritingMode || !onMain()) return
                 val view = p.thisObject as View
                 safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
             }

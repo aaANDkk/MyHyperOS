@@ -16,7 +16,7 @@ internal object SystemUiScope {
     const val ISLAND_CAPTURE_EXCLUSION = "$ISLAND_WINDOW#"
 
     fun isIslandWindow(view: View): Boolean =
-        (view.rootView.layoutParams as? WindowManager.LayoutParams)?.title?.toString() == ISLAND_WINDOW
+        android.text.TextUtils.equals((view.rootView.layoutParams as? WindowManager.LayoutParams)?.title, ISLAND_WINDOW)
 
     enum class Mode { WAIT, SHADE, KEYGUARD, OVERLAY, POPUP, LOCKSCREEN_NOTIFICATION;
         val usesShadeSettings get() = this == SHADE || this == OVERLAY || this == POPUP || this == LOCKSCREEN_NOTIFICATION

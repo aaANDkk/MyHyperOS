@@ -103,13 +103,21 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.5.8 更新内容
-            - **彻底抹平超级岛展开卡片肩部残留的 2~3px 亮色月牙白边**：
-              - 拦截超级岛插件内 `MiShadowUtils.setMiShadow(View, int, float, float, float, float, boolean)`，将 `DynamicIslandBaseContentView` 的阴影内抠参数 `isClip` 由 `true` 改为 `false`，消除纯圆阴影内洞与内层 Glasmio G2 连续曲率肩部之间的细微无阴影缝隙，实现 100% 无缝阴影贴合
-            - **完整保留 v1.5.7 全部修复**（系统设置 50 枚 Qure G2 图标美化自动区分手机/平板 + 首页 Google 入口 + 通知中心黑色手电筒锐利 Glasmio G2 圆角）
+            ### v1.6.0 更新内容
+            - **系统设置新增双风格图标自由切换（扁平风 / 拟物风）**：
+              - 内置 **扁平风（Qure）** 与 **拟物风（无界）** 两套各 50 枚 200×200 无损 WebP 高清图标（均自动区分手机与平板形态，并同步美化恢复的 Google 入口）
+              - 在「应用 → 系统设置」中一键切换风格，点击「重启系统设置」立即生效
+            - **深度死代码清理（净删 91 个无用文件 / -17,600+ 行冗余代码）**：
+              - 彻底移除已切换至 LiquidTab 引擎的 14 个旧 HyperModifier 第三方适配器与无用资源，杜绝双引擎误触
+              - 清理 30 个从未启用的 SystemUI 液态玻璃/自定义布局/音频律动废弃文件，以及 200+ 行上游调试探针代码
+            - **系统级 Hook 终极性能加固**：
+              - 修复锁屏快捷方式与锁屏通知底边距配置变更时可能重复挂钩的隐患
+              - 消除 `HyperModifierEntry` 在每个进程常驻的后台空转线程，改为 SystemUI 主线程一次性调度
+              - 移除无用宽版媒体卡片父类 `onMeasure`/`onLayout` 全局 Hook、5 个无用全局 `View` 模糊/混合色 Hook 及滑块每帧空转的 `OnPreDrawListener`
+              - 为控制中心 `PATH_MODE` 稳态卡片、普通模糊圆角、超级岛 `drawChild` 与解锁态锁屏快捷方式全部补齐 O(1) 无损快路径，消除 `/system/bin/getprop` 子进程 fork 与 `onMeasure` 重复资源查表
 
             ### LSPosed 作用域提示
-            - 新增系统设置美化与 Google 入口需在 LSPosed 中勾选 **设置（`com.android.settings`）**（已写入推荐作用域列表，更新后可一键自动勾选并重启设置）
+            - 系统设置图标美化与 Google 入口需在 LSPosed 中勾选 **设置（`com.android.settings`）**（已写入推荐作用域列表）
 
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）

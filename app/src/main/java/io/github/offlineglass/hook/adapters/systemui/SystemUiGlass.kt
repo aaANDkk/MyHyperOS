@@ -60,8 +60,7 @@ internal object SystemUiGlass {
         if (button == SmallGlassButton.EDIT || button == SmallGlassButton.COMPLETE_EDIT) return SystemUiScope.Mode.SHADE
         val mode = SystemUiScope.mode(view)
         if (mode == SystemUiScope.Mode.KEYGUARD &&
-            (notificationRow || notificationMedia.containsKey(view) || isGroupCollapseButton(view) ||
-                SystemUiLockscreen.isShortcut(view)))
+            (notificationRow || notificationMedia.containsKey(view) || isGroupCollapseButton(view)))
             return SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION
         if (notificationRow && mode == SystemUiScope.Mode.SHADE && SystemUiHeadsUp.ownsBackground(view))
             return SystemUiScope.Mode.OVERLAY
@@ -87,7 +86,7 @@ internal object SystemUiGlass {
 
     fun usesSliderCurve(view: View) = isSlider(view) ||
         preservesNativeRadius(view) ||
-        (SystemUiControlGeometry.usesSliderCurve(view) && !SystemUiFusionLayout.isExpanded(view))
+        SystemUiControlGeometry.usesSliderCurve(view)
 
     fun slider(view: View, radius: (() -> Float)? = null, nativeDecoration: Boolean = false,
         secondary: Boolean? = null, controlColors: SystemUiPanelPalette.Colors? = null) {
@@ -111,11 +110,7 @@ internal object SystemUiGlass {
         if (plate?.nativeRadiusOnly == true) {
             return plate.radiusReader?.invoke()?.takeIf { it.isFinite() && it >= 0f } ?: nativeRadius
         }
-        if (isNativeSdfMorph(view)) {
-            SystemUiSecondaryRadius.corrected(view, nativeRadius, radiusScale(view))?.let { return it }
-        }
-        val expanded = SystemUiFusionLayout.expandedMetrics(view) ?:
-            SystemUiMediaCardCorners.expandedMetrics(view)?.takeIf { SystemUiScope.mainPanel(view) != null }
+        val expanded = SystemUiMediaCardCorners.expandedMetrics(view)?.takeIf { SystemUiScope.mainPanel(view) != null }
         if (expanded != null && config?.enabled == true)
             return (expanded.nativeRadius * radiusScale(view))
             .coerceAtMost(expanded.maxRadius(view.width.toFloat(), view.height.toFloat()))
@@ -371,6 +366,7 @@ internal object SystemUiGlass {
     @Volatile var config: GlassConfig? = null
         private set
     @Volatile private var configGeneration = 0
+    val currentConfigGeneration: Int get() = configGeneration
 
     /** Syncs SystemUI config inside external Fusion processes (`com.milink.service:ui`, `com.xiaomi.smarthome`). */
     fun syncExternalConfig(value: GlassConfig?) {
@@ -386,11 +382,10 @@ internal object SystemUiGlass {
     fun wakeChanged(ready: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { wakeChanged(ready) }; return }
         eachScene { it.wakeChanged(ready) }
-        SystemUiLockscreen.refresh()
         if (!ready) plates.values.forEach { it.material.stopMotion() }
     }
     fun nativeSamplingFrame(ancestor: View) {
-        if (!enabled() || !SystemUiWake.ready || config?.solidBarEnabled == true) return
+        if (!enabled() || config?.solidBarEnabled == true) return
         scenes[ancestor.rootView]?.values?.forEach { scene ->
             scene.forEachVisibleClient { view ->
                 val plate = plates[view] ?: return@forEachVisibleClient
@@ -410,7 +405,7 @@ internal object SystemUiGlass {
             }
             return
         }
-        if (!enabled() || !SystemUiWake.ready || config?.solidBarEnabled == true) return
+        if (!enabled() || config?.solidBarEnabled == true) return
         runCatching {
             eachScene { scene ->
                 scene.refreshNativeInputs { view ->
@@ -502,12 +497,9 @@ internal object SystemUiGlass {
         // SystemUiMediaLayout.install(loader)
         SystemUiBlur.install(loader)
         runCatching { SystemUiWindowBlur.installRadii() }.onFailure { diagnostic("window blur radii: ${it.message}") }
-        if (!SystemUiMaterial.livePopup) {
-            SystemUiWindowBlur.install()
-        }
-        // MyHyperOS perf: skipped SystemUiControlBlend (5 global View hooks), SystemUiShadeBlend,
-        // SystemUiRtSampling (20 synchronized property hooks), and SystemUiMotion.installHost —
-        // all are liquid-glass-only and completely unused in native-material corner mode.
+        // MyHyperOS perf: skipped SystemUiWindowBlur.install() (3 global View blur hooks only
+        // driving disabled nativeAnimationFrame), SystemUiControlBlend (5 global View hooks),
+        // SystemUiShadeBlend, SystemUiRtSampling (20 synchronized property hooks), and SystemUiMotion.
         runCatching {
             val owner = Class.forName("com.android.systemui.shade.NotificationDismissViewController", false, loader)
             val button = owner.getDeclaredField("dismissView").apply {
@@ -760,127 +752,9 @@ internal object SystemUiGlass {
         diagnostic("host contracts installed")
     }
 
-    private var probeConnected = false
-    private var notificationDraws = 0L
-    private var controlDraws = 0L
-    private var volumeMorphPanelDraws = 0L
-    private var volumeMorphSliderDraws = 0L
-    fun noteLensDraw(view: View) {
-        if (io.github.offlineglass.BuildConfig.DEBUG) {
-            if (sdfMorphs[view] == true) {
-                if (isSlider(view)) volumeMorphSliderDraws++ else volumeMorphPanelDraws++
-            }
-            if (plates[view]?.notification == true) notificationDraws++ else controlDraws++
-        }
-    }
+    fun noteLensDraw(view: View) = Unit
 
-    private fun panelDragStatus(): String {
-        val panels = mutableMapOf<View, Int>()
-        val targets = mutableSetOf<String>()
-        val tileCrops = mutableListOf<Int>()
-        val volume = mutableListOf<String>()
-        val inputOwners = mutableSetOf<String>()
-        val controlCrops = mutableSetOf<String>()
-        val backdropRotations = mutableSetOf<String>()
-        val modal = mutableListOf<String>()
-        var mediaPanel = ""
-        plates.forEach { (view, plate) ->
-            if (plate.material.modalSource != null && view is ViewGroup && view.id == View.NO_ID && view.isShown)
-                modal.add("dialog/replaced=${plate.secondaryReplaced}/${plate.material.shadeLensState()}")
-            if (view.isShown && view.alpha > 0f && view.id != View.NO_ID) {
-                val id = resource(view)
-                if (plate.material.modalSource != null)
-                    modal.add("$id/replaced=${plate.secondaryReplaced}/${plate.material.shadeLensState()}")
-                if (id == "volume_column_slider" || id == "blur_frame") {
-                    volume.add("$id/${modeFor(view)}/${plate.nativeBase}/${plate.owned}")
-                }
-                if (id == "media_panel_bg" && plate.nativeRadiusOnly) {
-                    val native = view.resources.getIdentifier("detail_panel_background_corner_radius", "dimen", "miui.systemui.plugin")
-                    val expected = if (native == 0) 0 else view.resources.getDimensionPixelSize(native)
-                    mediaPanel = "${radius(view)}/$expected/${config?.systemUiShadeContinuousCorners}/${SystemUiNativePathGlass.debugInput(view)}" +
-                        "/module=${plate.secondaryReplaced}"
-                }
-            }
-            if (cardRoots.containsKey(view) && view.isShown && !plate.material.hasVisibleShadeLens()) {
-                targets.add("${cardRoots[view]}(base=${plate.nativeBase},alpha=${view.alpha},lens=${plate.material.shadeLensState()})")
-            }
-            if (plate.nativeBase && view.isShown && plate.material.hasVisibleShadeLens()) {
-                val mode = if (plate.notification) "row" else cardRoots[view] ?: resource(view) ?: view.javaClass.simpleName
-                backdropRotations += "$mode:${plate.material.backdropRotationState() * 90}"
-                cardRoots[view]?.let(targets::add)
-                if (mirrorTracks.containsKey(view)) targets.add("brightnessMirror")
-                SystemUiScope.mainPanel(view)?.let {
-                    panels[it] = (panels[it] ?: 0) + 1
-                    if (plate.material.tileCropLeft() > 0) tileCrops += plate.material.tileCropLeft()
-                    if (!circular(view)) {
-                        val role = cardRoots[view] ?: resource(view) ?: view.javaClass.simpleName
-                        inputOwners.add("$role/${SystemUiNativePathGlass.debugInput(view)}")
-                        plate.material.controlledCrop()?.let { crop -> controlCrops.add("$role/$crop") }
-                    }
-                }
-            }
-        }
-        return panels.entries.joinToString(prefix = " panelDrag(offsetPx/lenses)=", separator = ",") { (panel, count) ->
-            "${SystemUiSampling.panelVerticalDistance(panel)}/$count"
-        } + " cardLenses=" + targets.joinToString(",") + " panelMaterialY=" +
-            panels.keys.joinToString(",") { SystemUiSampling.panelMaterialY(it).toString() } +
-            " rectangularInputs=" + inputOwners.joinToString(",") + " leftTileCrops=" + tileCrops.joinToString(",") +
-            " controlCrops=" + controlCrops.joinToString(",") + " backdropAngles=" + backdropRotations.joinToString(",") +
-            " notificationModal=" + modal.joinToString(",") + " modalBlur=" + SystemUiBlur.modalStatus() +
-            " wideTileRadii=" + SystemUiControlGeometry.wideTileStatus() +
-            " volume(scope/nativeBase/replaced)=" + volume.joinToString(",") + " mediaPanel(radius/native/continuous/input)=$mediaPanel"
-    }
-
-    private fun lockCardStatus(): String {
-        val counts = mutableMapOf<String, Int>()
-        plates.forEach { (view, plate) ->
-            if (!view.isShown || view.alpha <= 0f || view.windowVisibility != View.VISIBLE) return@forEach
-            val role = when {
-                plate.notification -> "row"
-                notificationMedia.containsKey(view) -> "media"
-                else -> return@forEach
-            }
-            if (modeFor(view, plate) != SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION) return@forEach
-            val state = when {
-                plate.nativeBase || plate.secondaryReplaced -> "shade"
-                plate.owned -> plate.material.lockCardState()
-                else -> "native"
-            }
-            val key = "$role/$state"
-            counts[key] = (counts[key] ?: 0) + 1
-        }
-        return "lockEnabled=${config?.lockEnabled} lockBlurPx=${config?.lockBlurPx} lockMaterial=${config?.lockMaterial?.key} lockCards=$counts"
-    }
-
-    fun connect(context: Context) {
-        if (!io.github.offlineglass.BuildConfig.DEBUG || probeConnected) return
-        context.registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                if (isOrderedBroadcast) resultData = "pid=${android.os.Process.myPid()} liquid=${config?.usesShadeLiquidGlass}" +
-                    " ${lockCardStatus()}" +
-                    " master=${config?.enabled} ${SystemUiShadeBlend.status()} hosts=${plates.size} rowDraws=$notificationDraws otherDraws=$controlDraws" +
-                    " nativeSliderFills=${sliderFills.size} nativeSliderIndicators=${SystemUiControlBlend.indicatorCount()} solidSliderFills=${SystemUiSliderColor.activeCount()} activeSdfMorphs=${sdfMorphs.size} volumeMorphLensDraws=$volumeMorphPanelDraws/$volumeMorphSliderDraws volumeContours=${SystemUiVolumeContour.status()}" +
-                    (if (intent?.getBooleanExtra("panelDrag", false) == true) panelDragStatus() + " " + SystemUiVolumePopup.status() + " nativeScale=" + SystemUiBlur.debugScales() else "") +
-                    " ${SystemUiNativePathGlass.dump()} ${SystemUiControlArrangement.status()} headerMask=${SystemUiShadeHeader.draws} scalePercent=${SystemUiBlur.scalePercent(config)} contracts=${diagnostics.joinToString(" | ")}"
-            }
-        }, IntentFilter("io.github.aaandkk.myhyperos.action.SYSTEMUI_RENDER_STATUS"), android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
-        probeConnected = true
-        if (io.github.offlineglass.BuildConfig.DEBUG) context.registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                // Explicit, signature-protected, one-shot inspection. No capture,
-                // setting mutation or recurring pixel readback is introduced.
-                val directory = java.io.File(context.cacheDir, "systemui-input-probe").apply { mkdirs() }
-                val lines = mutableListOf("uptime=${android.os.SystemClock.uptimeMillis()} ${SystemUiWake.debugState()}")
-                var index = 0
-                eachScene { lines += it.debugSnapshot(directory, index++) }
-                plates.forEach { (view, plate) ->
-                    if (plate.notification && plate.owned) lines += "notification shown=${view.isShown} window=${view.windowVisibility} alpha=${view.alpha} scope=${SystemUiScope.mode(view)} ${plate.material.debugState()}"
-                }
-                java.io.File(directory, "state.txt").writeText(lines.joinToString("\n"))
-                diagnostic("one-shot input snapshot saved")
-            }
-        }, IntentFilter("io.github.aaandkk.myhyperos.action.DEBUG_SYSTEMUI_INPUT"), ConfigContract.CONFIG_SYNC_PERMISSION, main, Context.RECEIVER_EXPORTED)
-    }
+    fun connect(context: Context) = Unit
 
     fun applyConfig(value: GlassConfig?) {
         val glass = value?.copy(
@@ -894,7 +768,6 @@ internal object SystemUiGlass {
         if (previous?.lockShortcut != glass?.lockShortcut || previous?.lockMaterial != glass?.lockMaterial ||
             previous?.lockEnabled != glass?.lockEnabled || previous?.lockBlurPx != glass?.lockBlurPx ||
             previous?.enabled != glass?.enabled) {
-            SystemUiLockscreen.refresh()
             if (previous != null && glass != null &&
                 previous.copy(lockShortcut = glass.lockShortcut, lockMaterial = glass.lockMaterial,
                     lockEnabled = glass.lockEnabled, lockBlurPx = glass.lockBlurPx) == glass) {
@@ -946,7 +819,6 @@ internal object SystemUiGlass {
             }
             if (!nativeCurve(view)) plate.clearNativeCurve(view)
             view.invalidateOutline()
-            SystemUiFusionLayout.geometryChanged(view)
             sliderCornerContainers[view]?.get()?.invalidateOutline()
             view.invalidate()
         }
@@ -1247,13 +1119,6 @@ internal object SystemUiGlass {
     private fun foreground(drawable: Drawable?): Drawable? =
         if (drawable is LayerDrawable && drawable.numberOfLayers in 2..3) drawable.getDrawable(drawable.numberOfLayers - 1) else drawable
 
-    fun reportTileIcon(owner: View, image: ImageView, key: String, label: CharSequence?) {
-        val drawable = image.drawable
-        val glyph = (drawable as? LayerDrawable)?.takeIf { it.numberOfLayers in 1..3 }
-            ?.let { it.getDrawable(it.numberOfLayers - 1) } ?: drawable
-        SystemUiControlOrder.updateTileIcon(owner, image, key, label, glyph)
-    }
-
     private fun register(view: View, notification: Boolean, icon: Boolean = false): Plate {
         plates[view]?.let {
             if (icon && !it.icon) {
@@ -1341,7 +1206,7 @@ internal object SystemUiGlass {
             it.outline!!.getOutline(view, it.nativeOutline)
             if (!it.nativeOutline.isEmpty && it.nativeOutline.radius >= 0f) return it.nativeOutline.radius
         }
-        if (sdfMorphs[view] == true || SystemUiVolumeContour.hostOf(view) != null) {
+        if (sdfMorphs[view] == true) {
             val outline = plates[view]?.nativeOutline
             val provider = view.outlineProvider
             if (outline != null && provider != null) {
@@ -1445,12 +1310,6 @@ internal object SystemUiGlass {
         }
         private fun updateNativeCurve(v: View, mode: SystemUiScope.Mode, island: Boolean) {
             if (fillClip != null || owned) return
-            if (SystemUiVolumeContour.hostOf(v) != null) {
-                // The grouped contour includes the native color layers. Rebuilding
-                // a second native path-glass atlas here would add another rim.
-                clearNativeCurve(v)
-                return
-            }
             if (nativeCurve(v, mode, island)) {
                 if (nativeRadiusOnly || config?.systemUiGlasmioCurve == true) {
                     // Use Xiaomi's native PATH_MODE MiDrawGlassPath when MiGlass is active.

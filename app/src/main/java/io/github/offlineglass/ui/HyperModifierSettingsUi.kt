@@ -318,51 +318,8 @@ internal fun HyperModifierAppDetailPage(
         }
         item {
             when (entry.packageName) {
-                "com.tencent.mm" -> HmCard {
-                    HmSwitchItem(title = "显示未读角标", summary = "", checked = prefs.weChatNavigationBadgesEnabled) { save(prefs.copy(weChatNavigationBadgesEnabled = it)) }
-                }
                 "com.tencent.mobileqq" -> HmCard {
                     HmSwitchItem(title = "显示未读角标", summary = "", checked = prefs.qqNavigationBadgesEnabled) { save(prefs.copy(qqNavigationBadgesEnabled = it)) }
-                }
-                "tv.danmaku.bili" -> HmCard {
-                    HmSwitchItem(title = "显示角标", summary = "", checked = prefs.bilibiliNavigationBadgesEnabled) { save(prefs.copy(bilibiliNavigationBadgesEnabled = it)) }
-                    HmSwitchItem(title = "显示首页", summary = "", checked = prefs.bilibiliHomeTabVisible) { save(prefs.copy(bilibiliHomeTabVisible = it)) }
-                    HmSwitchItem(title = "显示关注", summary = "", checked = prefs.bilibiliFollowTabVisible) { save(prefs.copy(bilibiliFollowTabVisible = it)) }
-                    HmSwitchItem(title = "显示动态", summary = "", checked = prefs.bilibiliDynamicTabVisible) { save(prefs.copy(bilibiliDynamicTabVisible = it)) }
-                    HmSwitchItem(title = "显示发布按钮", summary = "", checked = prefs.bilibiliPublishButtonVisible) { save(prefs.copy(bilibiliPublishButtonVisible = it)) }
-                    HmSwitchItem(title = "显示会员购", summary = "", checked = prefs.bilibiliMallTabVisible) { save(prefs.copy(bilibiliMallTabVisible = it)) }
-                    HmSwitchItem(title = "显示我的", summary = "", checked = prefs.bilibiliMineTabVisible) { save(prefs.copy(bilibiliMineTabVisible = it)) }
-                }
-                "com.autonavi.minimap" -> HmCard {
-                    HmSwitchItem(title = "使用 Miuix 图标", summary = "", checked = prefs.amapMiuixIconsEnabled) { save(prefs.copy(amapMiuixIconsEnabled = it)) }
-                    HmSwitchItem(title = "单色图标", summary = "", checked = prefs.amapMonochromeIconsEnabled) { save(prefs.copy(amapMonochromeIconsEnabled = it)) }
-                    HmSwitchItem(title = "隐藏长按语音按钮", summary = "", checked = prefs.amapHideLongPressVoiceTabEnabled) { save(prefs.copy(amapHideLongPressVoiceTabEnabled = it)) }
-                }
-                "com.spotify.music" -> HmCard {
-                    HmSwitchItem(title = "显示收藏按钮", summary = "", checked = prefs.spotifyFavoriteButtonEnabled) { save(prefs.copy(spotifyFavoriteButtonEnabled = it)) }
-                    HmSwitchItem(title = "显示随机播放按钮", summary = "", checked = prefs.spotifyShuffleButtonEnabled) { save(prefs.copy(spotifyShuffleButtonEnabled = it)) }
-                }
-                "com.mi.health" -> HmCard {
-                    HmSwitchItem(title = "使用 Miuix 图标", summary = "", checked = prefs.xiaomiHealthMiuixIconsEnabled) { save(prefs.copy(xiaomiHealthMiuixIconsEnabled = it)) }
-                    HmSwitchItem(title = "单色图标", summary = "", checked = prefs.xiaomiHealthMonochromeIconsEnabled) { save(prefs.copy(xiaomiHealthMonochromeIconsEnabled = it)) }
-                }
-                "com.xiaomi.smarthome" -> HmCard {
-                    HmSwitchItem(title = "悬浮选中指示器", summary = "", checked = prefs.miHomeFloatingSelectionEnabled) { save(prefs.copy(miHomeFloatingSelectionEnabled = it)) }
-                    HmSwitchItem(title = "使用 Miuix 图标", summary = "", checked = prefs.miHomeMiuixIconsEnabled) { save(prefs.copy(miHomeMiuixIconsEnabled = it)) }
-                    HmSwitchItem(title = "显示角标", summary = "", checked = prefs.miHomeNavigationBadgesEnabled) { save(prefs.copy(miHomeNavigationBadgesEnabled = it)) }
-                }
-                "com.xiaomi.vipaccount" -> HmCard {
-                    HmSwitchItem(title = "使用 Miuix 图标", summary = "", checked = prefs.xiaomiCommunityMiuixIconsEnabled) { save(prefs.copy(xiaomiCommunityMiuixIconsEnabled = it)) }
-                    HmSwitchItem(title = "单色图标", summary = "", checked = prefs.xiaomiCommunityMonochromeIconsEnabled) { save(prefs.copy(xiaomiCommunityMonochromeIconsEnabled = it)) }
-                    HmSwitchItem(title = "显示角标", summary = "", checked = prefs.xiaomiCommunityNavigationBadgesEnabled) { save(prefs.copy(xiaomiCommunityNavigationBadgesEnabled = it)) }
-                }
-                "com.xiaomi.market" -> HmCard {
-                    HmSwitchItem(title = "使用 Miuix 图标", summary = "", checked = prefs.marketMiuixIconsEnabled) { save(prefs.copy(marketMiuixIconsEnabled = it)) }
-                    HmSwitchItem(title = "单色图标", summary = "", checked = prefs.marketMonochromeIconsEnabled) { save(prefs.copy(marketMonochromeIconsEnabled = it)) }
-                    HmSwitchItem(title = "显示角标", summary = "", checked = prefs.marketNavigationBadgesEnabled) { save(prefs.copy(marketNavigationBadgesEnabled = it)) }
-                    HmSwitchItem(title = "隐藏游戏标签", summary = "", checked = prefs.marketHideGamesTab) { save(prefs.copy(marketHideGamesTab = it)) }
-                    HmSwitchItem(title = "隐藏排行标签", summary = "", checked = prefs.marketHideRankingsTab) { save(prefs.copy(marketHideRankingsTab = it)) }
-                    HmSwitchItem(title = "隐藏我的标签", summary = "", checked = prefs.marketHideProfileTab) { save(prefs.copy(marketHideProfileTab = it)) }
                 }
                 "cn.com.weilaihui3" -> HmCard {
                     HmSwitchItem(title = "显示朋友", summary = "", checked = prefs.nioFriendsTabVisible) { save(prefs.copy(nioFriendsTabVisible = it)) }

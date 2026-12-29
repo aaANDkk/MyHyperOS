@@ -251,28 +251,8 @@ internal object SystemUiMediaCardCorners {
                     if (limit(panel) != null && !SystemUiGlass.isNativeSdfMorph(panel)) p.result = SystemUiGlass.radius(panel)
                 }
             })
-            val wideHooks = mutableListOf<XC_MethodHook.Unhook>()
-            runCatching {
-                val parent = panelType.superclass
-                val measure = SystemUiMemberContract.unique(parent, "onMeasure", Void.TYPE,
-                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                val layout = SystemUiMemberContract.unique(parent, "onLayout", Void.TYPE, Boolean::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                wideHooks += XposedBridge.hookMethod(measure, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!p.hasThrowable() && panelType.isInstance(p.thisObject)) entries[p.thisObject as View]?.measureWide()
-                    }
-                })
-                wideHooks += XposedBridge.hookMethod(layout, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!p.hasThrowable() && panelType.isInstance(p.thisObject)) entries[p.thisObject as View]?.layoutWide()
-                    }
-                })
-                wideLoaders[loader] = true
-            }.onSuccess { hooks += wideHooks }.onFailure {
-                wideHooks.forEach(XC_MethodHook.Unhook::unhook)
-                SystemUiGlass.diagnostic("wide media layout: ${it.message}")
-            }
+            // MyHyperOS perf: skipped superclass onMeasure/onLayout wide-media hooks because
+            // custom wide media layout (setWide) is never used in native Control Center mode.
         }.onSuccess { handles += hooks }.onFailure {
             hooks.forEach(XC_MethodHook.Unhook::unhook)
             SystemUiGlass.diagnostic("media card corners: ${it.message}")

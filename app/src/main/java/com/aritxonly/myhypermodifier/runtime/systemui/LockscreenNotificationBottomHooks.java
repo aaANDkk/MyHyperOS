@@ -28,6 +28,7 @@ final class LockscreenNotificationBottomHooks {
     private LockscreenNotificationBottomHooks() {}
 
     static void install(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
+        if (installed) return;
         Class<?> type = Class.forName("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl", false, loader);
         layout = type.getDeclaredField("layout");
         stackingBottom = type.getDeclaredField("stackingBottom");
