@@ -21,7 +21,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
@@ -108,7 +107,7 @@ internal object SystemUiMediaAmbientLight {
         if (players.isEmpty()) return
         onMain {
             players.forEach { player ->
-                player.main?.overlay?.get()?.invalidateOutline()
+                player.main?.invalidateClip()
             }
         }
     }
@@ -288,11 +287,17 @@ internal object SystemUiMediaAmbientLight {
         original: View,
         overlay: ImageView,
         private val layoutSync: View.OnLayoutChangeListener,
+        private val onInvalidateClip: () -> Unit,
     ) {
         val holder = WeakReference(holder)
         val original = WeakReference(original)
         val overlay = WeakReference(overlay)
         val drawable: AmbientLightDrawable? get() = overlay.get()?.drawable as? AmbientLightDrawable
+
+        fun invalidateClip() {
+            onInvalidateClip()
+            overlay.get()?.invalidate()
+        }
 
         fun restore() {
             drawable?.stop()
@@ -304,75 +309,89 @@ internal object SystemUiMediaAmbientLight {
         }
     }
 
-    /** Exact Glasmio G2 continuous-curvature outline synced with notification corner radius (zero-alloc cached). */
-    private class GlasmioAmbientOutline(
+    /**
+     * Hardware-accelerated Canvas.clipPath() holder for exact Glasmio G2 continuous corners.
+     * Android's Outline.canClip() returns false for Outline.setPath() (MODE_PATH), so clipToOutline
+     * silently leaves 90-degree square corners! Clipping directly in Canvas.clipPath() matches
+     * SystemUiNativePathGlass pixel-for-pixel on both phones and tablets (lockscreen & shade).
+     */
+    private class GlasmioClipCache(
         private val original: View,
-    ) : ViewOutlineProvider() {
+    ) {
         private val probe = Outline()
         private var cachedDimenId = -1
         private var cachedW = -1f
         private var cachedH = -1f
         private var cachedR = -1f
+        private var cachedContinuous = false
         private var cachedGlasmio = false
         private var cachedPath: android.graphics.Path? = null
+        private var dirty = true
 
-        override fun getOutline(view: View, outline: Outline) {
+        fun invalidate() {
+            dirty = true
+        }
+
+        fun path(view: View): android.graphics.Path? {
             val w = view.width.toFloat()
             val h = view.height.toFloat()
-            if (w <= 0f || h <= 0f) {
-                outline.setEmpty()
-                return
-            }
+            if (w <= 0f || h <= 0f) return null
             val config = SystemUiGlass.config
             val continuous = config?.let { it.enabled && it.systemUiShadeContinuousCorners } ?: true
             val glasmio = config?.systemUiGlasmioCurve ?: true
-            val rawRadius = readRadius(view)
-            if (rawRadius <= 0f) {
-                original.outlineProvider?.getOutline(view, outline)
-                outline.alpha = 0f
-                return
+            val radius = readFittedRadius(view, w, h)
+            if (radius <= 0f) return null
+            if (!dirty && cachedPath != null && cachedW == w && cachedH == h &&
+                cachedR == radius && cachedContinuous == continuous && cachedGlasmio == glasmio
+            ) {
+                return cachedPath
             }
-            val scale = if (config?.enabled == true) {
-                (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
+            val built = if (continuous) {
+                SystemUiGlassCurve.contour(w, h, radius, slider = false, glasmio = glasmio)
             } else {
-                1f
-            }
-            val fitted = SystemUiMaterial.fittedRadius(w, h, rawRadius * scale)
-            if (continuous && fitted > 0f) {
-                val path = if (cachedPath != null && cachedW == w && cachedH == h &&
-                    cachedR == fitted && cachedGlasmio == glasmio
-                ) {
-                    cachedPath!!
-                } else {
-                    SystemUiGlassCurve.contour(w, h, fitted, slider = false, glasmio = glasmio).also {
-                        cachedPath = it
-                        cachedW = w
-                        cachedH = h
-                        cachedR = fitted
-                        cachedGlasmio = glasmio
-                    }
+                android.graphics.Path().apply {
+                    addRoundRect(0f, 0f, w, h, radius, radius, android.graphics.Path.Direction.CW)
                 }
-                outline.setPath(path)
-            } else {
-                outline.setRoundRect(0, 0, view.width, view.height, fitted)
             }
-            outline.alpha = 0f
+            cachedPath = built
+            cachedW = w
+            cachedH = h
+            cachedR = radius
+            cachedContinuous = continuous
+            cachedGlasmio = glasmio
+            dirty = false
+            return built
         }
 
-        private fun readRadius(view: View): Float {
+        private fun readFittedRadius(view: View, w: Float, h: Float): Float {
+            // Prefer SystemUiGlass.radius(mediaBg) first so phone & tablet lockscreen/shade match
+            // the underlying MiGlass plate pixel-for-pixel.
+            val liveGlassRadius = runCatching { SystemUiGlass.radius(original) }.getOrDefault(0f)
+            if (liveGlassRadius.isFinite() && liveGlassRadius > 0f) {
+                return SystemUiMaterial.fittedRadius(w, h, liveGlassRadius)
+            }
             val res = view.resources
             var id = cachedDimenId
             if (id < 0) {
                 id = res.getIdentifier("notification_item_bg_radius", "dimen", view.context.packageName)
                 cachedDimenId = id
             }
-            if (id != 0) {
-                val value = runCatching { res.getDimension(id) }.getOrDefault(0f)
-                if (value.isFinite() && value > 0f) return value
+            var raw = if (id != 0) runCatching { res.getDimension(id) }.getOrDefault(0f) else 0f
+            if (!raw.isFinite() || raw <= 0f) {
+                probe.setEmpty()
+                runCatching { original.outlineProvider?.getOutline(original, probe) }
+                if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) {
+                    raw = probe.radius
+                }
             }
-            probe.setEmpty()
-            runCatching { original.outlineProvider?.getOutline(view, probe) }
-            return if (!probe.isEmpty && probe.radius.isFinite() && probe.radius > 0f) probe.radius else 0f
+            if (!raw.isFinite() || raw <= 0f) return 0f
+            val config = SystemUiGlass.config
+            val scale = if (config?.enabled == true) {
+                (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
+            } else {
+                1f
+            }
+            return SystemUiMaterial.fittedRadius(w, h, raw * scale)
         }
     }
 
@@ -617,11 +636,26 @@ internal object SystemUiMediaAmbientLight {
         }.getOrDefault(0).takeIf { it != 0 && parent.findViewById<View>(it) == null }
             ?: View.generateViewId()
 
+        val clipCache = GlasmioClipCache(original)
         val overlay = object : ImageView(original.context) {
             private fun syncAmbientVisibility() {
                 val d = drawable as? AmbientLightDrawable ?: return
                 val active = isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
                 if (active) d.invalidateSelf() else d.cancelScheduledFrame()
+            }
+            override fun onDraw(canvas: Canvas) {
+                val clip = clipCache.path(this)
+                if (clip != null) {
+                    val save = canvas.save()
+                    try {
+                        canvas.clipPath(clip)
+                        super.onDraw(canvas)
+                    } finally {
+                        canvas.restoreToCount(save)
+                    }
+                } else {
+                    super.onDraw(canvas)
+                }
             }
             override fun onWindowVisibilityChanged(visibility: Int) {
                 super.onWindowVisibilityChanged(visibility)
@@ -641,8 +675,7 @@ internal object SystemUiMediaAmbientLight {
             }
         }.apply {
             id = overlayId
-            clipToOutline = true
-            outlineProvider = GlasmioAmbientOutline(original)
+            clipToOutline = false
             setImageDrawable(
                 AmbientLightDrawable().apply {
                     start(skipIntro)
@@ -653,7 +686,7 @@ internal object SystemUiMediaAmbientLight {
 
         // Sync overlay bounds with mediaBg if MiuiMediaNotificationControllerImpl.updateLayout$1()
         // applies normalLayout/tinyLayout ConstraintSet after attach().
-        val layoutSync = View.OnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+        val layoutSync = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
             val w = r - l
             val h = b - t
             if (w <= 0 || h <= 0) return@OnLayoutChangeListener
@@ -666,9 +699,11 @@ internal object SystemUiMediaAmbientLight {
                 }
                 overlay.layout(l, t, r, b)
             }
+            clipCache.invalidate()
+            overlay.invalidate()
         }
 
-        val bg = Background(holder, original, overlay, layoutSync)
+        val bg = Background(holder, original, overlay, layoutSync, clipCache::invalidate)
         try {
             val initW = if (original.width > 0) original.width else ViewGroup.LayoutParams.MATCH_PARENT
             val initH = if (original.height > 0) original.height else ViewGroup.LayoutParams.MATCH_PARENT
