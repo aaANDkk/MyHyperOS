@@ -658,7 +658,7 @@ internal object SystemUiMediaAmbientLight {
                 (drawable as? AmbientLightDrawable)?.cancelScheduledFrame()
             }
         }.apply {
-            id = View.generateViewId()
+            id = if (island && original.id != View.NO_ID) original.id else View.generateViewId()
             clipToOutline = true
             outlineProvider = GlasmioAmbientOutline(original, island)
             setImageDrawable(

@@ -103,6 +103,9 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.6.4 更新内容
+            - **修复氛围光效开关自动回弹且不生效的严重 Bug**：`SystemUiStoredSettings.kt` 遗漏读取 `systemui_media_ambient_light` / `systemui_island_ambient_light` / `systemui_ambient_light_color_opt` 三个配置键，导致界面读取和系统界面冷启动始终回退为关闭状态，现已彻底补齐。
+
             ### v1.6.3 更新内容
             - **氛围光效 GPU / 功耗深度极限优化（视觉 100% 一致，GPU 算力开销降低 ~90%）**：
               - **CPU 预计算提升**：将原本每像素重复执行的 9 次 `noise()`（36 次 `sin()`）、3 次 `rgb2hsv/hsv2rgb` 与亮/暗色系数全部提到 CPU 每帧算 1 次，并用 `sqrt` 乘法等价替代片元内全部 18 次 `pow()`
