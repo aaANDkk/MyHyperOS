@@ -45,18 +45,6 @@ internal object SystemUiBlur {
         }
         return null
     }
-
-    /** True when unlocked Control Center uses SurfaceFlinger PassWindowBlur (combinedBlurProvider)
-     *  rather than lockscreen's in-window HWUI blur (controlCenterBlurProvider). */
-    fun isUnlockedPassBlur(root: View): Boolean {
-        for (pair in panelSources.values) {
-            val control = pair.control.get()
-            if (control != null && control.rootView === root && providerEnabled[control] == true) return false
-            val combined = pair.combined.get()
-            if (combined != null && combined.rootView === root && providerEnabled[combined] == true) return true
-        }
-        return false
-    }
     private val reporter by lazy { Executors.newSingleThreadExecutor { Thread(it, "LiquidTab-SystemUiStatus").apply { isDaemon = true } } }
     // Keep the native request, including the transient notification window's initial scale,
     // so config changes can be replayed without accumulating scale or restarting SystemUI.

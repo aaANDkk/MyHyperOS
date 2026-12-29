@@ -74,6 +74,13 @@ internal object SystemUiShadeOutline {
                         return
                     }
                     if (!source.getRect(binding.rect) || binding.rect.isEmpty) return
+                    if (host === surface && SystemUiGlass.preservesNativeRadius(surface) &&
+                        host.width > 0 && host.height > 0 &&
+                        binding.rect.left == 0 && binding.rect.top == 0 &&
+                        (binding.rect.right != host.width || binding.rect.bottom != host.height)
+                    ) {
+                        binding.rect.set(0, 0, host.width, host.height)
+                    }
                     // Notify NativePathGlass whenever native outline geometry changes.
                     SystemUiNativePathGlass.markDirty(surface)
                     // This is the size published by the notification-group animator,

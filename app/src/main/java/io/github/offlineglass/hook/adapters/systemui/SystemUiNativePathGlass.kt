@@ -223,6 +223,13 @@ internal object SystemUiNativePathGlass {
         var rectangular = outline.getRect(rect)
         if (launch != null) {
             rect.set(launch.left, 0, launch.left + launch.width, launch.height)
+        } else if (radiusOverride == null && SystemUiGlass.preservesNativeRadius(view) &&
+            view.width > 0 && view.height > 0 &&
+            (!rectangular || (rect.left == 0 && rect.top == 0 && (rect.right != view.width || rect.bottom != view.height)))) {
+            // media_panel_bg uses ViewOutlineProvider.BACKGROUND whose Drawable bounds lag
+            // setLeftTopRightBottom() by 1 frame during onPreDraw(); match QSCardItemView live size.
+            rect.set(0, 0, view.width, view.height)
+            rectangular = true
         } else if (radiusOverride != null && (!rectangular || rect.isEmpty) && view.width > 0 && view.height > 0) {
             rect.set(0, 0, view.width, view.height)
             nativeRadius = radiusOverride

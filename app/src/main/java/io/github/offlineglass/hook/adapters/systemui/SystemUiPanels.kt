@@ -158,54 +158,54 @@ internal object SystemUiPanels {
                     }
                 }
             }))
-            // On unlocked Control Center (SurfaceFlinger PassWindowBlur=true), Xiaomi's PATH_MODE=3
-            // glass drifts while media_panel_bg animates in secondary_container, causing an interior
-            // blur snap at collapse landing (whereas lockscreen PassWindowBlur=false has zero snap).
-            // Use native BACKGROUND_MODE=1 solely during MediaPanelAnimator expand/collapse transitions
-            // when unlocked; keep Glasmio G2 continuous corners on both resting small & expanded cards.
+            // Match DetailPanelAnimator's INVISIBLE <-> VISIBLE lifecycle on the underlying
+            // Control Center media_player card so its PATH_MODE=3 RenderNode is cleanly dropped
+            // while main_panel_container scales and freshly rebuilt on collapse completion.
             runCatching {
                 val mediaCtrl = Class.forName("miui.systemui.controlcenter.panel.secondary.media.MediaPanelController", false, loader)
-                val mediaAnim = Class.forName("miui.systemui.controlcenter.panel.secondary.media.MediaPanelAnimator", false, loader)
-                val getToView = SystemUiMemberContract.unique(mediaAnim, "getToView", mediaCtrl).apply { isAccessible = true }
-                val expand = SystemUiMemberContract.unique(mediaAnim, "expand", Void.TYPE)
-                val collapse = SystemUiMemberContract.unique(mediaAnim, "collapse", Void.TYPE, Boolean::class.javaPrimitiveType)
-                val complete = SystemUiMemberContract.unique(mediaAnim, "onAnimComplete", Void.TYPE)
                 val onVis = SystemUiMemberContract.unique(mediaCtrl, "onSecondaryVisible", Void.TYPE,
                     Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                fun mediaBg(animator: Any): View? {
-                    val ctrl = runCatching { getToView.invoke(animator) }.getOrNull() ?: return null
-                    return contentClips[ctrl]?.get() ?: (runCatching { background.invoke(ctrl) }.getOrNull() as? View)
-                }
-                fun enterMorph(animator: Any) {
-                    if (SystemUiGlass.config?.enabled != true) return
-                    val bg = mediaBg(animator) ?: return
-                    if (SystemUiBlur.isUnlockedPassBlur(bg.rootView)) {
-                        SystemUiGlass.nativeSdfMorph(bg, true)
+                val getParams = type.getMethod("getPanelParams")
+                val paramsCls = Class.forName("miui.systemui.controlcenter.panel.secondary.MediaPanelParams", false, loader)
+                val getFromView = paramsCls.getMethod("getFromView")
+                val getLatestView = runCatching { paramsCls.getMethod("getLatestView") }.getOrNull()
+                val fromViewCls = Class.forName("miui.systemui.controlcenter.panel.secondary.MediaFromView", false, loader)
+                val getContentView = fromViewCls.getMethod("getContentView")
+                fun handleCard(card: View, secondaryVisible: Boolean) {
+                    if (secondaryVisible) {
+                        if (card.visibility == View.VISIBLE) card.visibility = View.INVISIBLE
+                        SystemUiNativePathGlass.clear(card)
+                    } else {
+                        if (card.visibility == View.INVISIBLE) card.visibility = View.VISIBLE
+                        val config = SystemUiGlass.config
+                        if (config?.enabled == true && config.systemUiGlasmioCurve &&
+                            card.isShown && card.width > 0 && card.height > 0) {
+                            SystemUiNativePathGlass.markDirty(card)
+                            runCatching { SystemUiNativePathGlass.update(card) }
+                            card.invalidateOutline()
+                            card.invalidate()
+                        }
                     }
                 }
-                fun exitMorph(animator: Any) {
-                    mediaBg(animator)?.let { SystemUiGlass.nativeSdfMorph(it, false) }
-                }
-                handles.add(XposedBridge.hookMethod(expand, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(p: MethodHookParam) { enterMorph(p.thisObject) }
-                }))
-                handles.add(XposedBridge.hookMethod(collapse, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(p: MethodHookParam) {
-                        if (p.args[0] == true) enterMorph(p.thisObject)
-                    }
-                }))
-                handles.add(XposedBridge.hookMethod(complete, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) { exitMorph(p.thisObject) }
-                }))
                 handles.add(XposedBridge.hookMethod(onVis, object : XC_MethodHook() {
                     override fun afterHookedMethod(p: MethodHookParam) {
-                        if (p.args[0] == false) {
-                            (contentClips[p.thisObject]?.get() ?: runCatching { background.invoke(p.thisObject) }.getOrNull() as? View)
-                                ?.let { SystemUiGlass.nativeSdfMorph(it, false) }
+                        if (p.hasThrowable()) return
+                        val secondaryVisible = p.args[0] == true
+                        runCatching {
+                            val params = getParams.invoke(p.thisObject) ?: return@runCatching
+                            if (!paramsCls.isInstance(params)) return@runCatching
+                            val from = getFromView.invoke(params)
+                            val latest = getLatestView?.invoke(params)
+                            val fromCard = from?.let { getContentView.invoke(it) as? View }
+                            if (fromCard != null) handleCard(fromCard, secondaryVisible)
+                            val latestCard = if (latest != null && latest !== from) {
+                                getContentView.invoke(latest) as? View
+                            } else null
+                            if (latestCard != null && latestCard !== fromCard) handleCard(latestCard, secondaryVisible)
                         }
                     }
                 }))
-            }.onFailure { SystemUiGlass.diagnostic("media panel transition morph: ${it.message}") }
+            }.onFailure { SystemUiGlass.diagnostic("media card visibility lifecycle: ${it.message}") }
         }
         install("side volume geometry and blur") { SystemUiVolumePopup.install(loader, handles) }
         install("volume window") {
