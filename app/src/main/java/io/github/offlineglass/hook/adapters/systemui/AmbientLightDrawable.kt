@@ -50,6 +50,7 @@ internal class AmbientLightDrawable(
     private val scratchUnitRgb = FloatArray(3)
 
     private var paused = false
+    private var introCompleted = false
     private var startTime = SystemClock.elapsedRealtime()
     private var pauseTime = 0L
     private var pauseDuration = 0L
@@ -122,29 +123,20 @@ internal class AmbientLightDrawable(
     }
 
     fun setGradientColor(color: Int, skipAnim: Boolean = false) {
-        if (targetColor == color && targetGradientColors.contentEquals(createRelatedColors(color))) return
-        setGradientColors(color, createRelatedColors(color), skipAnim)
-    }
-
-    fun setGradientColors(seedColor: Int, palette: IntArray, skipAnim: Boolean = false) {
-        if (palette.size < COLOR_COUNT) return
-        if (targetColor == seedColor &&
-            targetGradientColors[0] == palette[0] &&
-            targetGradientColors[1] == palette[1] &&
-            targetGradientColors[2] == palette[2]
-        ) return
+        if (targetColor == color) return
         val hostView = callback as? View
         val shouldSnap = !useAnim || skipAnim || hostView == null || !hostView.isShown || !hostView.isAttachedToWindow
+        val nextColors = createRelatedColors(color)
         if (shouldSnap) {
-            palette.copyInto(sourceGradientColors, 0, 0, COLOR_COUNT)
-            palette.copyInto(currentGradientColors, 0, 0, COLOR_COUNT)
-            palette.copyInto(targetGradientColors, 0, 0, COLOR_COUNT)
-            targetColor = seedColor
+            nextColors.copyInto(sourceGradientColors)
+            nextColors.copyInto(currentGradientColors)
+            nextColors.copyInto(targetGradientColors)
+            targetColor = color
             colorState = AnimState.DONE
         } else {
             currentGradientColors.copyInto(sourceGradientColors)
-            palette.copyInto(targetGradientColors, 0, 0, COLOR_COUNT)
-            targetColor = seedColor
+            nextColors.copyInto(targetGradientColors)
+            targetColor = color
             colorState = AnimState.STARTING
         }
         colorsDirty = true
@@ -152,14 +144,19 @@ internal class AmbientLightDrawable(
     }
 
     fun start(skipIntro: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
         val intro = if (skipIntro) LIGHT_ANIM_DURATION.toLong() else 0L
-        startTime = SystemClock.elapsedRealtime() - intro
+        startTime = now - intro
+        pauseDuration = 0L
+        pauseTime = 0L
+        introCompleted = skipIntro
         resume()
     }
 
     fun stop() {
         pause()
         pauseDuration = 0L
+        pauseTime = 0L
     }
 
     fun pause() = setPaused(true)
@@ -171,9 +168,16 @@ internal class AmbientLightDrawable(
         val now = SystemClock.elapsedRealtime()
         if (value) {
             pauseTime = now
+            // Ensure intro never jumps backward when resuming after a pause.
+            if (!introCompleted) {
+                introCompleted = true
+                startTime = now - pauseDuration - LIGHT_ANIM_DURATION.toLong()
+            }
             cancelScheduledFrame()
         } else {
-            pauseDuration += (now - pauseTime)
+            if (pauseTime > 0L) {
+                pauseDuration += (now - pauseTime)
+            }
         }
         invalidateSelf()
     }
@@ -238,10 +242,11 @@ internal class AmbientLightDrawable(
         val h = currentHeight.toFloat()
         var elapsed = 0L
         if (w > 0f && h > 0f) {
-            elapsed = if (paused) pauseTime - startTime - pauseDuration else now - startTime - pauseDuration
+            elapsed = (if (paused) pauseTime - startTime - pauseDuration else now - startTime - pauseDuration)
+                .coerceAtLeast(0L)
             val timeSec = elapsed / 1000f
-            // Never freeze a paused card at 0% opacity if pause() arrived right after attach().
-            val fade = if (paused) 1f else (elapsed / LIGHT_ANIM_DURATION).coerceIn(0f, 1f)
+            if (!introCompleted && elapsed >= LIGHT_ANIM_DURATION) introCompleted = true
+            val fade = if (introCompleted) 1f else (elapsed / LIGHT_ANIM_DURATION).coerceIn(0f, 1f)
 
             if (w != lastW || h != lastH || fade != lastFade) {
                 shader.setFloatUniform("uGeom", 1f / w, 1f / h, h / w, fade)
@@ -278,7 +283,7 @@ internal class AmbientLightDrawable(
             if (!frameScheduled) {
                 val transitioning = colorState != AnimState.DONE ||
                     resizeState != AnimState.DONE ||
-                    (!paused && elapsed < LIGHT_ANIM_DURATION)
+                    (!introCompleted && !paused)
                 val delayMs = if (transitioning) TRANSITION_FRAME_MS else STEADY_FRAME_MS
                 frameScheduled = true
                 scheduledHost = WeakReference(hostView)

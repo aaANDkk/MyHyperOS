@@ -103,6 +103,11 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.7.0 更新内容
+            - **修复关闭「优化取色」时媒体通知偏蓝问题**：移除误传参的 `buildNativeMiPalette`，关闭优化取色时严格回归 XiaomiHelper 原版 `MiPalette.getMainColorHCT` 链路，与超级岛色相一致
+            - **修复暂停加深、播放突变颜色的淡入 Bug**：引入 `introCompleted` 标记并在暂停/恢复时严格对齐 `startTime` 与 `pauseDuration`，暂停与播放之间零色差、零跳变
+            - **修复平板横屏锁屏底角 90° 直角**：在 `onDraw()` 中实时对齐 `canvas.getClipBounds()` 与 `mediaBg` 轮廓的真实可见底边高度 `effH`，并直接约束锚定至 `mediaBg`，确保平板横屏锁屏可见底边像素级贴合 Glasmio G2 圆角
+
             ### v1.6.9 更新内容
             - **彻底修复手机/平板锁屏与通知栏媒体氛围光效底角 90° 直角外溢**：
               - Android `Outline.canClip()` 对 `Outline.setPath()`（`MODE_PATH`）恒返回 `false`，导致 `clipToOutline = true` 静默失效露出 90° 直角；现改为在 `onDraw()` 中直接用硬件加速 `canvas.clipPath(glasmioPath)` 裁剪（按尺寸与圆角缓存，零每帧分配），并优先同步 `SystemUiGlass.radius(mediaBg)`，手机与平板锁屏/通知栏像素级贴合 Glasmio G2 连续圆角
