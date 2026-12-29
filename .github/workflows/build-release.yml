@@ -103,6 +103,10 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.7.2 更新内容
+            - **修复控制中心音乐大卡退回正方形归位瞬间的液态玻璃跳变**：`media_player` 在退回交接（`alpha = 0` 与 `dispatchAttachedToWindow` 重新挂载）期间提前保持/同步 `PATH_MODE` 路径玻璃层，消除归位瞬间 `mode=1 → mode=3` 的 1 帧闪烁跳变
+            - 包含 `v1.7.0`–`v1.7.1` 全部修复（移除误偏色 `buildNativeMiPalette` 回归原生取色、修复暂停/播放淡入突变颜色、平板横屏锁屏底角双重硬件裁剪保障）。
+
             ### v1.7.1 更新内容
             - **平板横屏锁屏底角双重硬件裁剪保障**：在 `onDraw()` 实时按可见高度 `effH` 执行 `canvas.clipPath(glasmioPath)` 的基础上，叠加 `Outline.setRoundRect(0, 0, effW, effH, r * 0.92f)`（`alpha = 0f`）硬件级圆角兜底，既精确贴合 Glasmio G2 曲线，又彻底杜绝任何场景露出 90° 直角
             - 包含 `v1.7.0` 全部修复（移除误偏色 `buildNativeMiPalette` 回归原生取色、修复暂停/播放淡入突变颜色）。

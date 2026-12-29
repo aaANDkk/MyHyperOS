@@ -1112,7 +1112,10 @@ internal object SystemUiGlass {
                 if (candidates.isEmpty()) return
                 val v = p.thisObject as? View ?: return
                 val role = candidates[v] ?: return
-                register(v, role.first, role.second)
+                val plate = register(v, role.first, role.second)
+                if (cardRoots[v] == "media" && v.width > 0 && v.height > 0) {
+                    plate.syncNativeCurveNow(v)
+                }
             }
         })
     }
@@ -1308,6 +1311,12 @@ internal object SystemUiGlass {
             SystemUiNativePathGlass.clear(v)
             SystemUiNativeCorners.clear(v)
             sliderCornerContainers[v]?.get()?.let(SystemUiNativeCorners::clear)
+        }
+        fun syncNativeCurveNow(v: View) {
+            if (sdfMorphs.containsKey(v)) return
+            runCatching {
+                updateNativeCurve(v, modeFor(v, this), SystemUiScope.isIslandWindow(v))
+            }
         }
         private fun updateNativeCurve(v: View, mode: SystemUiScope.Mode, island: Boolean) {
             if (fillClip != null || owned) return
@@ -1534,7 +1543,8 @@ internal object SystemUiGlass {
                 val view = target.get() ?: return true
                 if (fusionIcons.containsKey(view)) return true
                 val brightness = brightnessTracks[view]
-                if (!view.isShown || view.windowVisibility != View.VISIBLE || view.alpha <= 0f && brightness == null) {
+                val mediaCard = cardRoots[view] == "media"
+                if (!view.isShown || view.windowVisibility != View.VISIBLE || (view.alpha <= 0f && brightness == null && !mediaCard)) {
                     trim()
                     return true
                 }
