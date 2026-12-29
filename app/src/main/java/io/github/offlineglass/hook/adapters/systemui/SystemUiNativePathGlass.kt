@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Looper
 import android.view.View
+import android.view.ViewOutlineProvider
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
@@ -229,6 +230,17 @@ internal object SystemUiNativePathGlass {
         var nativeRadius = outline.radius
         val launch = if (radiusOverride == null) SystemUiGlass.launchShape(view) else null
         var rectangular = outline.getRect(rect)
+        // MediaPanelAnimator resizes media_panel_bg via setLeftTopRightBottom() before
+        // GradientDrawable.bounds updates. Override only our local rect (read-only, never
+        // mutating Drawable/View state here) so the PATH_MODE normal atlas tracks live bounds.
+        if (SystemUiGlass.preservesNativeRadius(view) &&
+            view.outlineProvider === ViewOutlineProvider.BACKGROUND &&
+            view.width > 0 && view.height > 0 &&
+            (!rectangular || (rect.left == 0 && rect.top == 0 && (rect.right != view.width || rect.bottom != view.height)))
+        ) {
+            rect.set(0, 0, view.width, view.height)
+            rectangular = true
+        }
         if (launch != null) {
             rect.set(launch.left, 0, launch.left + launch.width, launch.height)
         } else if (radiusOverride != null && (!rectangular || rect.isEmpty) && view.width > 0 && view.height > 0) {
@@ -344,7 +356,7 @@ internal object SystemUiNativePathGlass {
     private class Layer(private val api: Contract, hostNode: RenderNode, val role: String) {
         val host = WeakReference(hostNode)
         val node = RenderNode("LiquidTab native glass composite")
-        private val glass = RenderNode("LiquidTab native path glass")
+        private var glass = createGlassNode()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edgeCoverage = SystemUiEdgeCoverage(paddedMaterial = true)
         private var last: FloatArray? = null
@@ -360,7 +372,15 @@ internal object SystemUiNativePathGlass {
         private var big = -1
         private var lastViewW = -1
         private var lastViewH = -1
+        private var lastGlassW = -1
+        private var lastGlassH = -1
         private var lastConfigGen = -1
+
+        private fun createGlassNode(): RenderNode = RenderNode("LiquidTab native path glass").also {
+            api.setMaterial.invoke(it, BIONICS)
+            api.setNodeMode.invoke(it, PATH_MODE)
+            api.setSurface.invoke(it, PATH_SURFACE)
+        }
 
         fun isSteady(viewW: Int, viewH: Int, smallBlur: Int, bigBlur: Int, configGen: Int, clipBoundsPath: Boolean): Boolean =
             viewW == lastViewW && viewH == lastViewH &&
@@ -369,9 +389,6 @@ internal object SystemUiNativePathGlass {
                 node.hasDisplayList() && glass.hasDisplayList()
 
         init {
-            api.setMaterial.invoke(glass, BIONICS)
-            api.setNodeMode.invoke(glass, PATH_MODE)
-            api.setSurface.invoke(glass, PATH_SURFACE)
             api.useGlassPaint.invoke(paint, true)
             api.maxAtlas.invoke(paint, ATLAS_LIMIT, ATLAS_LIMIT)
         }
@@ -390,7 +407,28 @@ internal object SystemUiNativePathGlass {
             val glasmio = SystemUiGlass.config?.systemUiGlasmioCurve == true
             val geometryChanged = glasmioCurve != glasmio || bounds != rect || radius != r || bottomRadius != bottom || sliderCurve != slider ||
                 preservesRadiusExtent != preserveRadiusExtent || clipBounds != clipBoundsPath
-            val compositeChanged = geometryChanged || !node.hasDisplayList()
+            val width = rect.width()
+            val height = rect.height()
+            val rounded = r > 0f || bottom > 0f
+            val padX = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - width) / 2) else 0
+            val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
+            val glassWidth = width + 2 * padX
+            val glassHeight = height + 2 * padY
+            // HyperOS HWUI MiDrawGlassPath (PATH_MODE=3) caches the GPU normal-map atlas texture
+            // per RenderNode. When an animated panel (e.g. media_panel_bg) shrinks from expanded
+            // to compact size, reusing the same RenderNode leaves the normal atlas UV anchored to
+            // the larger top-left extent until swap. Recreating the glass RenderNode on atlas size
+            // change forces a fresh, centered normal atlas matching the target card bit-for-bit.
+            val recreated = geometryChanged && lastGlassW > 0 && (glassWidth != lastGlassW || glassHeight != lastGlassH)
+            if (recreated) {
+                glass.discardDisplayList()
+                glass = createGlassNode()
+                last = null
+                source.clear()
+                small = -1
+                big = -1
+            }
+            val compositeChanged = geometryChanged || recreated || !node.hasDisplayList()
             val rerecord = compositeChanged || !glass.hasDisplayList() ||
                 params[EDGE_WIDTH] != last?.get(EDGE_WIDTH) || params[EDGE_POWER] != last?.get(EDGE_POWER)
             if (last !== params) {
@@ -408,13 +446,6 @@ internal object SystemUiNativePathGlass {
             }
             if (rerecord) {
                 if (role == "media_panel_bg" && io.github.offlineglass.BuildConfig.DEBUG) mediaAtlasBuilds++
-                val width = rect.width()
-                val height = rect.height()
-                val rounded = r > 0f || bottom > 0f
-                val padX = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - width) / 2) else 0
-                val padY = if (rounded) minOf(EDGE_PADDING, (ATLAS_LIMIT - height) / 2) else 0
-                val glassWidth = width + 2 * padX
-                val glassHeight = height + 2 * padY
                 val path = SystemUiGlassCurve.build(width.toFloat(), height.toFloat(), r, bottom, slider, preserveRadiusExtent, glasmio)
                 // Scale the actual curve for the atlas. Both nodes keep the same
                 // center in host space, including during asymmetric row expansion.
@@ -423,7 +454,7 @@ internal object SystemUiNativePathGlass {
                         setScale(glassWidth.toFloat() / width, glassHeight.toFloat() / height)
                     }, it)
                 }
-                if (geometryChanged) {
+                if (geometryChanged || recreated) {
                     glass.setPosition(-padX, -padY, width + padX, height + padY)
                     api.nodeClip.invoke(glass, -SAMPLE_PADDING, -SAMPLE_PADDING,
                         glassWidth + SAMPLE_PADDING, glassHeight + SAMPLE_PADDING)
@@ -456,6 +487,8 @@ internal object SystemUiNativePathGlass {
                 sliderCurve = slider
                 preservesRadiusExtent = preserveRadiusExtent
                 clipBounds = clipBoundsPath
+                lastGlassW = glassWidth
+                lastGlassH = glassHeight
             }
         }
     }

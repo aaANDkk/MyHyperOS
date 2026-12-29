@@ -158,6 +158,60 @@ internal object SystemUiPanels {
                     }
                 }
             }))
+            // Keep media_panel_bg atlas synced during MediaPanelAnimator.frameCallback() and
+            // keep media_player's PATH_MODE liquid glass warm at onSecondaryVisible(false).
+            runCatching {
+                val mediaCtrl = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.media.MediaPanelController",
+                    false,
+                    loader,
+                )
+                val onVis = mediaCtrl.getDeclaredMethod(
+                    "onSecondaryVisible",
+                    Boolean::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ).apply { isAccessible = true }
+                val getParams = type.getMethod("getPanelParams")
+                val paramsCls = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.MediaPanelParams",
+                    false,
+                    loader,
+                )
+                val getFromView = paramsCls.getMethod("getFromView")
+                val fromViewCls = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.MediaFromView",
+                    false,
+                    loader,
+                )
+                val getContentView = fromViewCls.getMethod("getContentView")
+                handles.add(XposedBridge.hookMethod(onVis, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable() || p.args[0] == true) return
+                        runCatching {
+                            val params = getParams.invoke(p.thisObject) ?: return@runCatching
+                            if (!paramsCls.isInstance(params)) return@runCatching
+                            val fromView = getFromView.invoke(params) ?: return@runCatching
+                            val content = getContentView.invoke(fromView) as? View ?: return@runCatching
+                            SystemUiGlass.syncMediaCardSurface(content)
+                        }
+                    }
+                }))
+                val mediaAnim = Class.forName(
+                    "miui.systemui.controlcenter.panel.secondary.media.MediaPanelAnimator",
+                    false,
+                    loader,
+                )
+                val getToView = SystemUiMemberContract.unique(mediaAnim, "getToView", mediaCtrl).apply { isAccessible = true }
+                val frameCb = SystemUiMemberContract.unique(mediaAnim, "frameCallback", Void.TYPE).apply { isAccessible = true }
+                handles.add(XposedBridge.hookMethod(frameCb, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable()) return
+                        val ctrl = runCatching { getToView.invoke(p.thisObject) }.getOrNull() ?: return
+                        val bg = contentClips[ctrl]?.get() ?: return
+                        SystemUiGlass.secondaryPanelBoundsChanged(bg)
+                    }
+                }))
+            }
         }
         install("side volume geometry and blur") { SystemUiVolumePopup.install(loader, handles) }
         install("volume window") {
