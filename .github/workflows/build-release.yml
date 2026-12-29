@@ -103,6 +103,12 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v1.6.5 更新内容
+            - **精简氛围光效与取色入口为两个独立开关**：
+              - **氛围光效**：对媒体通知与超级岛同步生效，严格匹配 Glasmio G2 连续圆角（关闭时零 Hook 开销）
+              - **优化取色**：独立常驻开关，对媒体通知与超级岛同步生效（48×48 HSV 12 色相桶专辑主色提取，关闭时回退系统取色）
+            - 包含 `v1.6.3`–`v1.6.4` 全部修复与性能优化（开关持久化修复、Shader CPU 预计算、30 FPS 稳态节流、单次 `getPixels` 零堆分配取色、超级岛圆角/ID 保留修复）。
+
             ### v1.6.4 更新内容
             - **修复氛围光效开关自动回弹且不生效的严重 Bug**：`SystemUiStoredSettings.kt` 遗漏读取 `systemui_media_ambient_light` / `systemui_island_ambient_light` / `systemui_ambient_light_color_opt` 三个配置键，导致界面读取和系统界面冷启动始终回退为关闭状态，现已彻底补齐。
 

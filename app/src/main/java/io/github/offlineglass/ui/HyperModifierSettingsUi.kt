@@ -377,22 +377,20 @@ internal fun SystemUiBlurAndHeaderSection(
         }
         HmSectionTitle(title = "氛围光效与取色（源自 XiaomiHelper）")
         HmCard {
+            val ambientEnabled = config.systemUiMediaAmbientLight || config.systemUiIslandAmbientLight
             HmSwitchItem(
-                title = "媒体通知氛围光效",
-                summary = "为通知中心媒体卡片添加流动氛围光效，严格匹配 Glasmio G2 连续圆角（关闭时不挂载任何 Hook）",
-                checked = config.systemUiMediaAmbientLight,
-            ) { save(config.copy(systemUiMediaAmbientLight = it)) }
+                title = "氛围光效",
+                summary = "对媒体通知与超级岛同步生效，严格匹配 Glasmio G2 连续圆角（关闭时零 Hook 开销）",
+                checked = ambientEnabled,
+            ) {
+                save(config.copy(systemUiMediaAmbientLight = it, systemUiIslandAmbientLight = it))
+            }
             HmSwitchItem(
-                title = "超级岛氛围光效",
-                summary = "为超级岛媒体卡片添加流动氛围光效，严格匹配 Glasmio G2 连续圆角（关闭时不挂载任何 Hook）",
-                checked = config.systemUiIslandAmbientLight,
-            ) { save(config.copy(systemUiIslandAmbientLight = it)) }
-            if (config.systemUiMediaAmbientLight || config.systemUiIslandAmbientLight) {
-                HmSwitchItem(
-                    title = "优化取色（媒体通知与超级岛）",
-                    summary = "使用 48×48 HSV 12 色相桶算法提取专辑封面主色，同时应用于媒体通知和超级岛",
-                    checked = config.systemUiAmbientLightColorOpt,
-                ) { save(config.copy(systemUiAmbientLightColorOpt = it)) }
+                title = "优化取色",
+                summary = "对媒体通知与超级岛同步生效，使用 48×48 HSV 12 色相桶算法提取专辑主色（关闭时回退系统取色）",
+                checked = config.systemUiAmbientLightColorOpt,
+            ) {
+                save(config.copy(systemUiAmbientLightColorOpt = it))
             }
         }
     }
