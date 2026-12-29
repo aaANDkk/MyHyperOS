@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
@@ -290,7 +291,10 @@ internal object SystemUiMediaAmbientLight {
 
         fun invalidateClip() {
             onInvalidateClip()
-            overlay.get()?.invalidate()
+            overlay.get()?.let {
+                it.invalidateOutline()
+                it.invalidate()
+            }
         }
 
         fun restore() {
@@ -337,6 +341,9 @@ internal object SystemUiMediaAmbientLight {
             }
             return h
         }
+
+        fun radiusFor(view: View, effW: Float, effH: Float): Float =
+            readFittedRadius(view, effW, effH)
 
         fun path(view: View, effW: Float, effH: Float): android.graphics.Path? {
             if (effW <= 0f || effH <= 0f) return null
@@ -685,7 +692,26 @@ internal object SystemUiMediaAmbientLight {
             }
         }.apply {
             id = overlayId
-            clipToOutline = false
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    val effW = view.width
+                    val effH = clipCache.effectiveHeight(view, view.height)
+                    if (effW <= 0 || effH <= 0) {
+                        outline.setEmpty()
+                        return
+                    }
+                    val r = clipCache.radiusFor(view, effW.toFloat(), effH.toFloat())
+                    if (r > 0f) {
+                        // RoundRect (canClip() == true) acts as a hardware backstop that encloses
+                        // Glasmio(r) cleanly while guaranteeing 90-degree corners can never leak.
+                        outline.setRoundRect(0, 0, effW, effH, r * 0.92f)
+                    } else {
+                        original.outlineProvider?.getOutline(view, outline)
+                    }
+                    outline.alpha = 0f
+                }
+            }
             setImageDrawable(
                 AmbientLightDrawable().apply {
                     start(skipIntro)
