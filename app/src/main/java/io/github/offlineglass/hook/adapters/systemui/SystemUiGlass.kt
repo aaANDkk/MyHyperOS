@@ -793,6 +793,7 @@ internal object SystemUiGlass {
         SystemUiIslandExpanded.refresh()
         SystemUiMediaCoverCorners.refresh()
         SystemUiFocusNotificationCorners.refresh()
+        SystemUiMediaAmbientLight.refreshCorners()
         if (previous?.systemUiHeaderGradientBlur != glass?.systemUiHeaderGradientBlur ||
             previous?.enabled != glass?.enabled) SystemUiShadeHeader.refresh()
         if (previous?.enabled != glass?.enabled) SystemUiMediaCardArtwork.refresh()

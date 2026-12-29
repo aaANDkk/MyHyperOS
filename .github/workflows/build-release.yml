@@ -103,21 +103,16 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
-            ### v1.6.1 更新内容
-            - **更新拟物风（无界）系统设置图标**：重新替换全部 50 枚 200×200 无损 WebP 图标素材
-
-            ### v1.6.0 更新内容
-            - **系统设置新增双风格图标自由切换（扁平风 / 拟物风）**：
-              - 内置 **扁平风（Qure）** 与 **拟物风（无界）** 两套各 50 枚 200×200 无损 WebP 高清图标（均自动区分手机与平板形态，并同步美化恢复的 Google 入口）
-              - 在「应用 → 系统设置」中一键切换风格，点击「重启系统设置」立即生效
-            - **深度死代码清理（净删 91 个无用文件 / -17,600+ 行冗余代码）**：
-              - 彻底移除已切换至 LiquidTab 引擎的 14 个旧 HyperModifier 第三方适配器与无用资源，杜绝双引擎误触
-              - 清理 30 个从未启用的 SystemUI 液态玻璃/自定义布局/音频律动废弃文件，以及 200+ 行上游调试探针代码
-            - **系统级 Hook 终极性能加固**：
-              - 修复锁屏快捷方式与锁屏通知底边距配置变更时可能重复挂钩的隐患
-              - 消除 `HyperModifierEntry` 在每个进程常驻的后台空转线程，改为 SystemUI 主线程一次性调度
-              - 移除无用宽版媒体卡片父类 `onMeasure`/`onLayout` 全局 Hook、5 个无用全局 `View` 模糊/混合色 Hook 及滑块每帧空转的 `OnPreDrawListener`
-              - 为控制中心 `PATH_MODE` 稳态卡片、普通模糊圆角、超级岛 `drawChild` 与解锁态锁屏快捷方式全部补齐 O(1) 无损快路径，消除 `/system/bin/getprop` 子进程 fork 与 `onMeasure` 重复资源查表
+            ### v1.6.2 更新内容
+            - **移植 XiaomiHelper 氛围光效与优化取色（严格匹配 Glasmio G2 连续圆角 + 深度性能优化）**：
+              - 新增「应用 → 系统界面 → 氛围光效与取色」卡片：**媒体通知氛围光效**、**超级岛氛围光效** 与 **优化取色（同时用于媒体通知与超级岛）**
+              - 修复第三方模块氛围光效与 Glasmio G2 连续圆角不匹配导致底部左右角外溢的问题：光效遮罩直接绑定本模块的 `GlasmioAmbientOutline`，实时跟随 `systemUiNotificationCornerPercent` 与 `systemUiGlasmioCurve`
+              - 相比上游进一步性能优化：
+                - 懒加载：两个开关均关闭时不挂钩媒体控制器、不创建后台线程，零额外开销
+                - 缓存 `dimen` ID 与轮廓 `Path`（零重复 `getIdentifier`、零每帧 `Path` 分配）
+                - 新增可见性门禁：锁屏/通知栏收起、视图不可见或窗口隐藏时自动停止 `invalidateSelf()` 渲染循环，息屏与后台零 GPU/CPU 空转
+              - 优化取色采用 `HowieHChen/XiaomiHelper` 的 48×48 HSV 12 色相桶主色提取算法（`WeakHashMap<Icon, Int>` 缓存）
+            - **更新拟物风（无界）系统设置图标**（50 枚 200×200 无损 WebP 素材同步更新）
 
             ### LSPosed 作用域提示
             - 系统设置图标美化与 Google 入口需在 LSPosed 中勾选 **设置（`com.android.settings`）**（已写入推荐作用域列表）
@@ -125,6 +120,7 @@ jobs:
             ### 上游致谢
             - [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab)（原作者 **bigdictator**，GPL-3.0）
             - [AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier)（原作者 **AritxOnly**，GPL-3.0）
+            - [HowieHChen/XiaomiHelper](https://github.com/HowieHChen/XiaomiHelper)（原作者 **HowieHChen**，GPL-3.0，媒体通知/超级岛氛围光效与优化取色算法）
             - [ReChronoRain/HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（AGPL-3.0，系统设置 Google 入口与设备形态识别参考）
             - [1812z/APPLock-R](https://github.com/1812z/APPLock-R) & Mufanc / AppLock
             - [PersonalizeHyperTheme](https://github.com/tangjin2580/PersonalizeHyperTheme) / HyperOS 主题破解（GPL-3.0）

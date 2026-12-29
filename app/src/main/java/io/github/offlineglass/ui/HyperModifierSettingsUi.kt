@@ -375,5 +375,25 @@ internal fun SystemUiBlurAndHeaderSection(
                 checked = config.systemUiUnifyFocusMediaTint,
             ) { save(config.copy(systemUiUnifyFocusMediaTint = it)) }
         }
+        HmSectionTitle(title = "氛围光效与取色（源自 XiaomiHelper）")
+        HmCard {
+            HmSwitchItem(
+                title = "媒体通知氛围光效",
+                summary = "为通知中心媒体卡片添加流动氛围光效，严格匹配 Glasmio G2 连续圆角（关闭时不挂载任何 Hook）",
+                checked = config.systemUiMediaAmbientLight,
+            ) { save(config.copy(systemUiMediaAmbientLight = it)) }
+            HmSwitchItem(
+                title = "超级岛氛围光效",
+                summary = "为超级岛媒体卡片添加流动氛围光效，严格匹配 Glasmio G2 连续圆角（关闭时不挂载任何 Hook）",
+                checked = config.systemUiIslandAmbientLight,
+            ) { save(config.copy(systemUiIslandAmbientLight = it)) }
+            if (config.systemUiMediaAmbientLight || config.systemUiIslandAmbientLight) {
+                HmSwitchItem(
+                    title = "优化取色（媒体通知与超级岛）",
+                    summary = "使用 48×48 HSV 12 色相桶算法提取专辑封面主色，同时应用于媒体通知和超级岛",
+                    checked = config.systemUiAmbientLightColorOpt,
+                ) { save(config.copy(systemUiAmbientLightColorOpt = it)) }
+            }
+        }
     }
 }

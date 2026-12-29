@@ -57,6 +57,11 @@ internal object SystemUiConfig {
         }
         SystemUiGlass.applyConfig(config)
         SystemUiUnifiedNotifTint.configure(config?.let { it.enabled && it.systemUiUnifyFocusMediaTint } == true)
+        SystemUiMediaAmbientLight.configure(
+            mediaAmbient = config?.let { it.enabled && it.systemUiMediaAmbientLight } == true,
+            islandAmbient = config?.let { it.enabled && it.systemUiIslandAmbientLight } == true,
+            optimizedColor = config?.systemUiAmbientLightColorOpt ?: true,
+        )
         SystemUiIslandShape.configure(
             continuous = islandEnabled && config?.systemUiIslandContinuousCorners == true,
             alwaysStroke = islandEnabled && config?.systemUiIslandAlwaysStroke == true,

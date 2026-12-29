@@ -29,6 +29,9 @@ data class GlassConfig(
     val systemUiShadeBackgroundScalePercent: Int = 100,
     val systemUiHeaderGradientBlur: Boolean = false,
     val systemUiUnifyFocusMediaTint: Boolean = false,
+    val systemUiMediaAmbientLight: Boolean = false,
+    val systemUiIslandAmbientLight: Boolean = false,
+    val systemUiAmbientLightColorOpt: Boolean = true,
     val systemUiShadeBackgroundBlendPercent: Int = 100,
     val systemUiGlassEnabled: Boolean = false,
     val systemUiShadeSoftGlass: Boolean = true,
@@ -351,6 +354,9 @@ data class GlassConfig(
         putInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, value.systemUiShadeBackgroundScalePercent)
         putBoolean(ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, value.systemUiHeaderGradientBlur)
         putBoolean(ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, value.systemUiUnifyFocusMediaTint)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_MEDIA_AMBIENT_LIGHT, value.systemUiMediaAmbientLight)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_ISLAND_AMBIENT_LIGHT, value.systemUiIslandAmbientLight)
+        putBoolean(ConfigContract.KEY_SYSTEM_UI_AMBIENT_LIGHT_COLOR_OPT, value.systemUiAmbientLightColorOpt)
         putInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, value.systemUiShadeBackgroundBlendPercent)
         putFloat(ConfigContract.KEY_SYSTEM_UI_EXTRA_BLUR_RADIUS, value.systemUiExtraBlurRadius)
         putBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, value.systemUiShadeSoftGlass)
@@ -527,6 +533,9 @@ data class GlassConfig(
                 systemUiShadeBackgroundScalePercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_SCALE, 100),
                 systemUiHeaderGradientBlur = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_HEADER_GRADIENT_BLUR, false),
                 systemUiUnifyFocusMediaTint = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_UNIFY_FOCUS_MEDIA_TINT, false),
+                systemUiMediaAmbientLight = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_MEDIA_AMBIENT_LIGHT, false),
+                systemUiIslandAmbientLight = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_ISLAND_AMBIENT_LIGHT, false),
+                systemUiAmbientLightColorOpt = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_AMBIENT_LIGHT_COLOR_OPT, true),
                 systemUiShadeBackgroundBlendPercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, 100),
                 systemUiGlassEnabled = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_GLASS_ENABLED, true),
                 systemUiShadeSoftGlass = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, false),

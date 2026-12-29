@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import io.github.offlineglass.R
 
 internal const val PROJECT_GITHUB_URL = "https://github.com/big-dictator/LiquidTab"
+internal const val XIAOMIHELPER_GITHUB_URL = "https://github.com/HowieHChen/XiaomiHelper"
 internal const val MYHYPEROS_GITHUB_URL = "https://github.com/aaANDkk/MyHyperOS"
 
 @Composable
@@ -51,6 +52,12 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
             "上游项目 · HyperCeiler (GitHub)",
             "参考 ReChronoRain/HyperCeiler（AGPL-3.0）系统设置 Google 入口与平板/手机识别思路。",
             { uriHandler.openUri(HYPERCEILER_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
+            "上游项目 · XiaomiHelper (GitHub)",
+            "感谢 HowieHChen 的 XiaomiHelper 开源项目（GPL-3.0）：媒体通知/超级岛氛围光效与 HSV 12 色相桶优化取色算法。",
+            { uriHandler.openUri(XIAOMIHELPER_GITHUB_URL) },
         )
         InfoLinkCard(
             miuix,
