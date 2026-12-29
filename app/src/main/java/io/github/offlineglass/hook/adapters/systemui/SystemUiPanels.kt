@@ -158,6 +158,30 @@ internal object SystemUiPanels {
                     }
                 }
             }))
+            // In Bionics mode SecondaryPanelControllerBase.getDisallowApplyBlur() already returns
+            // true (secondaryBlurProvider blurRatio is always 0), yet updateBlurBg() still leaves
+            // secondaryBlurProvider VISIBLE with PassWindowBlur=false + MiBackgroundBlurMode=1.
+            // On unlocked Control Center (shadeWindowView PassWindowBlur=true), that dummy layer
+            // intercepts PATH_MODE glass sampling for media_panel_bg until secondaryContainer goes
+            // GONE on landing, causing a refraction snap. Disable the unused dummy provider cleanly.
+            runCatching {
+                val updateBlurBg = SystemUiMemberContract.unique(type, "updateBlurBg", Void.TYPE).apply { isAccessible = true }
+                val getBlurBg = SystemUiMemberContract.unique(type, "getBlurBg", View::class.java).apply { isAccessible = true }
+                val bgStyle = Class.forName("miui.systemui.util.MiBackgroundStyle", false, loader)
+                val isBionics = SystemUiMemberContract.unique(bgStyle, "isBionicsMode", Boolean::class.javaPrimitiveType)
+                val setBgBlurMode = SystemUiMemberContract.unique(View::class.java, "setMiBackgroundBlurMode", Void.TYPE, Int::class.javaPrimitiveType)
+                val setViewBlurMode = SystemUiMemberContract.unique(View::class.java, "setMiViewBlurMode", Void.TYPE, Int::class.javaPrimitiveType)
+                handles.add(XposedBridge.hookMethod(updateBlurBg, object : XC_MethodHook() {
+                    override fun afterHookedMethod(p: MethodHookParam) {
+                        if (p.hasThrowable() || SystemUiGlass.config?.enabled != true) return
+                        if (isBionics.invoke(null) != true) return
+                        val blurBg = getBlurBg.invoke(p.thisObject) as? View ?: return
+                        setBgBlurMode.invoke(blurBg, 0)
+                        setViewBlurMode.invoke(blurBg, 0)
+                        if (blurBg.visibility != View.GONE) blurBg.visibility = View.GONE
+                    }
+                }))
+            }.onFailure { SystemUiGlass.diagnostic("secondary dummy blur guard: ${it.message}") }
             // Keep media_panel_bg atlas synced during MediaPanelAnimator.frameCallback() and
             // keep media_player's PATH_MODE liquid glass warm at onSecondaryVisible(false).
             runCatching {
