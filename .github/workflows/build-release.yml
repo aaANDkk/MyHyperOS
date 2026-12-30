@@ -58,11 +58,21 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Release APK
+        shell: bash
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set +e
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            grep -E "^(e: |FAILURE:|> |.*: error:)" gradle-build.log | head -n 40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$STATUS"
 
       - name: Collect APK
         id: apk
