@@ -7,7 +7,6 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import io.github.offlineglass.hook.adapters.TargetAdapterRegistry
 import io.github.offlineglass.hook.adapters.systemui.FusionProcessReload
-import io.github.offlineglass.hook.adapters.systemui.SystemUiFusionDetailMaterial
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
@@ -25,15 +24,11 @@ class HookEntry {
             if (miHome || fusionService) {
                 runCatching { FusionProcessReload.install(lpparam.packageName, lpparam.processName) }
                     .onFailure { XposedBridge.log("MyHyperOS fusion reload contract unavailable: $it") }
-                runCatching { SystemUiFusionDetailMaterial(lpparam.classLoader, miHome = miHome).install() }
-                    .onFailure { XposedBridge.log("MyHyperOS fusion detail corner hook unavailable: $it") }
             }
             if (fusionService) return
         }
         if (lpparam.packageName == "com.miui.securitycenter") {
-            if (lpparam.processName == "com.miui.securitycenter:ui") runCatching {
-                io.github.offlineglass.hook.adapters.securitycenter.SidebarGlass.install(lpparam.classLoader)
-            }.onFailure { XposedBridge.log("MyHyperOS sidebar corner hook unavailable: $it") }
+            // SecurityCenter sidebar smooth corners are handled natively by HyperRoundCorners.
             return
         }
         if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI &&

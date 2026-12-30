@@ -1035,7 +1035,6 @@ internal class SystemUiMaterial(view: View) : Drawable() {
                 putInt("keyguardCaptureCases", SystemUiScene.verifyKeyguardExclusions())
                 putInt("keyguardNotificationBaseCases", verifyKeyguardNotificationBase())
                 putInt("keyguardLensCases", verifyKeyguardLens())
-                putInt("fusionNativeFillCases", SystemUiFusionDetailMaterial.verifyNativeFill())
                 putInt("fusionOutlineCases", SystemUiGlass.verifyFusionOutline(context))
                 putInt("lockShortcutSettings", io.github.offlineglass.config.LocalSettings.verifyLockShortcutStorage(context))
                 putInt("secondaryPalettePixels", verifySecondaryPalette())

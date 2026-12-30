@@ -37,12 +37,10 @@ internal object SystemUiBootstrap {
     @Synchronized fun install(loader: ClassLoader) {
         if (installed) return
         installed = true
-        // MyHyperOS: keep only SystemUI corner/blur/header glass and Super Island shape hooks.
-        // Dropped unused SystemUiWake, SystemUiLockscreen, SystemUiGestureHint, SystemUiIslandAudio.
+        // MyHyperOS: corner curvature is delegated natively to HyperRoundCorners (HWUI G2).
+        // Keep custom radius scaling, blur/header glass, unified notification tint, and ambient light.
         runCatching { SystemUiGlass.install(loader) }
             .onFailure { XposedBridge.log("MyHyperOS SystemUI glass unavailable: $it") }
-        runCatching { SystemUiIslandShape.install(loader) }
-            .onFailure { XposedBridge.log("MyHyperOS island shape unavailable: $it") }
         runCatching { SystemUiUnifiedNotifTint.install(loader) }
             .onFailure { XposedBridge.log("MyHyperOS unified notif tint unavailable: $it") }
         runCatching { SystemUiMediaAmbientLight.install(loader) }

@@ -35,7 +35,7 @@ data class GlassConfig(
     val systemUiShadeBackgroundBlendPercent: Int = 100,
     val systemUiGlassEnabled: Boolean = false,
     val systemUiShadeSoftGlass: Boolean = true,
-    val systemUiGlasmioCurve: Boolean = true,
+    val systemUiGlasmioCurve: Boolean = false,
     val systemUiShadeCornerPercent: Float = 100f,
     val systemUiControlRadii: String = "",
     val systemUiControlArrangement: String = "",
@@ -45,7 +45,7 @@ data class GlassConfig(
     val systemUiShadeButtonBlur: Float = 0f,
     val systemUiIslandEnabled: Boolean = true,
     val systemUiIslandAudio: Boolean = false,
-    val systemUiIslandContinuousCorners: Boolean = true,
+    val systemUiIslandContinuousCorners: Boolean = false,
     val systemUiIslandAlwaysStroke: Boolean = false,
     val gestureHint: Boolean = false,
     val gestureHintAutoHide: Boolean = false,
@@ -189,7 +189,7 @@ data class GlassConfig(
 
 
     // Legacy preferences and incoming snapshots cannot disable continuous corners.
-    val systemUiShadeContinuousCorners: Boolean get() = true
+    val systemUiShadeContinuousCorners: Boolean get() = false
 
     val localizeNavigationLabels: Boolean
         get() = managerEnglishNavigationLabels || managerLanguage != ManagerLanguage.CHINESE
@@ -539,7 +539,7 @@ data class GlassConfig(
                 systemUiShadeBackgroundBlendPercent = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_SHADE_BACKGROUND_BLEND, 100),
                 systemUiGlassEnabled = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_GLASS_ENABLED, true),
                 systemUiShadeSoftGlass = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_SHADE_SOFT_GLASS, false),
-                systemUiGlasmioCurve = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_GLASMIO_CURVE, true),
+                systemUiGlasmioCurve = bundle.getBoolean(ConfigContract.KEY_SYSTEM_UI_GLASMIO_CURVE, false),
                 systemUiControlRadii = bundle.getString(ConfigContract.KEY_SYSTEM_UI_CONTROL_RADII).orEmpty(),
                 systemUiControlArrangement = bundle.getString(ConfigContract.KEY_SYSTEM_UI_CONTROL_ARRANGEMENT).orEmpty(),
                 systemUiFusionPreviewCount = bundle.getInt(ConfigContract.KEY_SYSTEM_UI_FUSION_PREVIEW_COUNT, DEFAULT_FUSION_PREVIEW_COUNT),

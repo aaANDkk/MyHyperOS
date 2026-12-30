@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import btm.m.os4.systemuihook.HyperChangerSettingsStore
 import io.github.offlineglass.BuildConfig
 import io.github.offlineglass.config.GlassConfig
@@ -331,14 +332,14 @@ private fun MiuixSystemUiSettings(
         return
     }
     ManagerSettingsList(padding) {
-        item(key = "header_corners") { HmSectionTitle("圆角优化") }
-        item(key = "systemui_glasmio_curve") {
+        item(key = "header_corners") { HmSectionTitle("圆角大小（由 HyperRoundCorners 渲染曲率）") }
+        item(key = "systemui_hrc_note") {
             Card(Modifier.fillMaxWidth(), allowTilt = false) {
-                SwitchPreference(
-                    title = "Glasmio 连续曲线",
-                    summary = "统一控制中心、通知中心、悬浮通知、超级岛（含展开大卡片）、音乐专辑封面与锁屏卡片的连续圆角（保留小米原生材质）",
-                    checked = config.systemUiGlasmioCurve,
-                    onCheckedChange = { save(config.copy(systemUiGlasmioCurve = it)) },
+                ManagerMiuixText(
+                    "系统圆角、超级岛、锁屏、融合设备中心与侧边栏的 G2 连续曲率已交由底层 HyperRoundCorners 原生渲染；以下仅保留自定义圆角半径大小缩放（自动输出原生 RoundRect 兼容底层曲率）。",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 13.sp,
                 )
             }
         }
@@ -362,22 +363,6 @@ private fun MiuixSystemUiSettings(
                 ) {
                     save(config.copy(systemUiNotificationCornerPercent = it))
                 }
-            }
-        }
-        item(key = "systemui_island_lock") {
-            Card(Modifier.fillMaxWidth(), allowTilt = false) {
-                SwitchPreference(
-                    title = "超级岛连续曲线",
-                    summary = "收起胶囊与点击展开后的大卡片均使用 Glasmio 连续曲线。",
-                    checked = config.systemUiIslandContinuousCorners,
-                    onCheckedChange = { save(config.copy(systemUiIslandEnabled = true, systemUiIslandContinuousCorners = it)) },
-                )
-                SwitchPreference(
-                    title = "锁屏卡片连续圆角",
-                    summary = "锁屏通知与媒体卡片使用连续圆角，保持原生材质。",
-                    checked = config.lockEnabled,
-                    onCheckedChange = { save(config.copy(lockEnabled = it)) },
-                )
             }
         }
         item(key = "systemui_blur_header") {

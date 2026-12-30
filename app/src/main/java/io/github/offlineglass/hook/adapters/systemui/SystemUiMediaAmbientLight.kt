@@ -641,6 +641,7 @@ internal object SystemUiMediaAmbientLight {
 
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
+                post { if (isAttachedToWindow) SystemUiNativeCorners.update(this) }
                 if (isShown) drawable?.invalidateSelf()
             }
         }.apply {

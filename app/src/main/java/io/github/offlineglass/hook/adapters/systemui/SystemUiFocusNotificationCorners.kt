@@ -280,7 +280,7 @@ internal object SystemUiFocusNotificationCorners {
 
     private fun scaledBloomRadius(w: Float, h: Float, rawR: Float): Float {
         val config = SystemUiGlass.config ?: return rawR
-        if (!config.enabled || !config.systemUiShadeContinuousCorners) return rawR
+        if (!config.enabled) return rawR
         val scale = (config.systemUiNotificationCornerPercent / 100f).coerceIn(0f, 2f)
         return SystemUiMaterial.fittedRadius(w, h, rawR * scale)
     }

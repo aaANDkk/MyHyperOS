@@ -20,10 +20,6 @@ class ModernHookEntry : XposedModule() {
         if (processName == "com.android.systemui" && XiaomiSystemTargets.isAvailable(processName)) runCatching {
             io.github.offlineglass.hook.adapters.systemui.SystemUiBootstrap.atProcessStart()
         }.onFailure { XposedBridge.log("MyHyperOS SystemUI process entry failed: $it") }
-        if (processName == "com.miui.securitycenter:ui" &&
-            XiaomiSystemTargets.isAvailable("com.miui.securitycenter")) {
-            io.github.offlineglass.hook.adapters.securitycenter.SidebarGlass.installAtAttach()
-        }
         android.util.Log.i("MyHyperOSModern", "api=$apiVersion framework=$frameworkName process=$processName")
     }
 

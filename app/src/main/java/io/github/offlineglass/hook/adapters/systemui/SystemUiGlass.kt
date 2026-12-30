@@ -493,8 +493,8 @@ internal object SystemUiGlass {
         installed = true
         SystemUiScope.install(loader)
         SystemUiShadeHeader.install(loader)
-        SystemUiMediaCoverCorners.install(loader)
-        SystemUiDetailInnerCorners.installHost(loader)
+        // Corner curvature is delegated natively to HyperRoundCorners (HWUI G2);
+        // keep only custom corner radius scaling and non-corner features.
         // Archived media-card layout experiment. Enable only for explicitly requested debugging.
         // SystemUiMediaLayout.install(loader)
         SystemUiBlur.install(loader)
@@ -721,7 +721,6 @@ internal object SystemUiGlass {
                 pluginHooks.remove(old)?.forEach { it.unhook() }
                 SystemUiSampling.forget(old)
                 SystemUiPanels.forget(old)
-                SystemUiDetailInnerCorners.forget(old)
                 loaders.remove(old)
                 plates.entries.toList().filter { entry ->
                     var v: View? = entry.key
@@ -751,7 +750,6 @@ internal object SystemUiGlass {
         runCatching { hookBackgroundAndMaterial() }
             .onFailure { diagnostic("background contract: ${it.message}") }
         SystemUiShadeOutline.install()
-        SystemUiNativePathGlass.install()
         diagnostic("host contracts installed")
     }
 
@@ -763,6 +761,8 @@ internal object SystemUiGlass {
         val glass = value?.copy(
             systemUiIslandEnabled = true,
             systemUiIslandAudio = false,
+            systemUiGlasmioCurve = false,
+            systemUiIslandContinuousCorners = false,
         )
         if (config == glass) return
         val previous = config
@@ -793,9 +793,6 @@ internal object SystemUiGlass {
                 return
             }
         }
-        SystemUiIslandExpanded.refresh()
-        SystemUiMediaCoverCorners.refresh()
-        SystemUiDetailInnerCorners.refresh()
         SystemUiFocusNotificationCorners.refresh()
         SystemUiMediaAmbientLight.refreshCorners()
         if (previous?.systemUiHeaderGradientBlur != glass?.systemUiHeaderGradientBlur ||
@@ -835,8 +832,6 @@ internal object SystemUiGlass {
         val handles = mutableListOf<XC_MethodHook.Unhook>()
         pluginHooks[loader] = handles
         SystemUiMediaCardArtwork.install(loader, handles)
-        SystemUiMediaCoverCorners.installPlugin(loader, handles)
-        SystemUiDetailInnerCorners.installPlugin(loader, handles)
         val panelColors = lazy(LazyThreadSafetyMode.NONE) { SystemUiPanelPalette.read(loader) }
         SystemUiControlGeometry.install(loader, handles)
         // MyHyperOS: keep native Control Center & Fusion Device Center layout/spacing untouched.
@@ -983,11 +978,6 @@ internal object SystemUiGlass {
             handles.add(XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     adopt(p.args[0] as View, p.args[1])
-                }
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (p.hasThrowable()) return
-                    val v = p.args[0] as View
-                    if (detailFooters.containsKey(v)) SystemUiDetailInnerCorners.bindMoreButton(v)
                 }
             }))
             val transition = ext.declaredMethods.single { it.name == "materialBackgroundTransition" && it.parameterCount == 5 &&

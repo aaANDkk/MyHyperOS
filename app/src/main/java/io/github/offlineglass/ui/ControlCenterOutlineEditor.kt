@@ -82,7 +82,7 @@ import io.github.offlineglass.ui.ManagerMiuixText as Text
 /**
  * Corner-radius-only visual editor for Control Center cards.
  * Keeps the interactive native card preview so users can tap any card group to adjust its
- * Glasmio continuous corner radius — with zero layout stretching, dragging, or stacking controls.
+ * custom corner radius (published as native RoundRect for HyperRoundCorners G2 rendering).
  */
 @Composable
 internal fun ControlCenterOutlineEditor(

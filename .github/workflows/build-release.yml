@@ -113,6 +113,13 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v2.1.0 更新内容
+            - **全面切换至底层 HyperRoundCorners（HWUI 原生 G2 连续圆角），彻底移除重叠的系统圆角曲率覆写**：
+              - **移除系统级 Glasmio / `MiDrawGlassPath` 圆角替换 Hook**：删除 `SidebarGlass`、`SystemUiIslandShape`、`SystemUiFusionDetailMaterial`、`SystemUiDetailInnerCorners`，并停用 `SystemUiMediaCoverCorners`、`SystemUiNativePathGlass` 注入，消除与 `HyperRoundCorners` 的双重接管与额外 Java/RenderNode 开销
+              - **兼容保留全部自定义圆角大小缩放**：`SystemUiShadeOutline`、控制中心各卡片圆角编辑器与通知卡片圆角百分比滑块全面以原生 `Outline.setRoundRect` 输出缩放半径，由底层 `HyperRoundCorners` 自动渲染 G2 连续曲率、MiGlass 法线与 Material Bloom
+              - **保留全部非圆角功能与第三方 App**：媒体氛围光效（改为精确 `RoundRect` + 开启 `SmoothCorner` 自动贴合底层 `HyperRoundCorners` 曲率）、优化取色、焦点通知缩放、顶栏渐变模糊、HyperModifier、系统设置图标、主题破解、应用锁及全部第三方 App 适配保持完整不变
+              - **管理器 UI 精简**：移除已废弃的「Glasmio 连续曲线」「超级岛连续曲线」「锁屏卡片连续圆角」开关，明确标注圆角曲率由 `HyperRoundCorners` 原生接管
+
             ### v2.0.9 更新内容
             - **全项目代码结构深度清洁（零 Hook 逻辑变更、零第三方库修改）**：
               - **包目录规范化**：将 `com.aritxonly.myhypermodifier` 下全部 83 个错位嵌套文件移至对应包目录，全仓 815+ 源文件实现 **0 包名/目录不匹配**（100% 保留 Java 包级可见性）

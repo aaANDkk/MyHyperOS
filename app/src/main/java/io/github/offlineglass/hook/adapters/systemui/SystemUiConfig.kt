@@ -62,9 +62,5 @@ internal object SystemUiConfig {
             islandAmbient = config?.let { it.enabled && it.systemUiIslandAmbientLight } == true,
             optimizedColor = config?.systemUiAmbientLightColorOpt ?: true,
         )
-        SystemUiIslandShape.configure(
-            continuous = islandEnabled && config?.systemUiIslandContinuousCorners == true,
-            alwaysStroke = islandEnabled && config?.systemUiIslandAlwaysStroke == true,
-        )
     }
 }
