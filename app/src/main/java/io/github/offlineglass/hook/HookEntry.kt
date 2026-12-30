@@ -42,7 +42,7 @@ class HookEntry {
             return
         }
 
-        // LiquidTab bottom-bar adapters (YouTube, Xianyu, Meituan, Meituan Takeout)
+        // Target bottom-bar adapters registered in TargetSpecRegistry.
         val spec = AppCatalog.forPackage(lpparam.packageName) ?: return
         if (!spec.hooksAllProcesses && lpparam.processName != lpparam.packageName &&
             spec.uiProcessSuffixes.none { lpparam.processName == "${lpparam.packageName}:$it" }

@@ -10,12 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,41 +56,18 @@ internal fun rememberSystemSettingsPrefs(): Pair<SystemSettingsPrefs, (SystemSet
 internal fun SystemSettingsPage(padding: PaddingValues) {
     val context = LocalContext.current
     val (prefs, save) = rememberSystemSettingsPrefs()
-    val scopeStatus = remember { ModernSettingsBridge.settingsScopeStatus() }
+    val scopeStatus = rememberResumedScopeStatus { ModernSettingsBridge.settingsScopeStatus() }
     val isPad = remember { SystemSettingsConfig.isTabletDevice() }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = managerInset(),
-            end = managerInset(),
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 20.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    ManagerSettingsList(padding) {
         item(key = "settings_scope_notice") {
-            MCard(Modifier.fillMaxWidth(), allowTilt = false) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    val statusText = when (scopeStatus) {
-                        "granted" -> "系统设置作用域：已勾选"
-                        "absent" -> "系统设置作用域：未勾选（请前往 LSPosed 勾选「设置」）"
-                        else -> "使用提示：需在 LSPosed 中勾选「设置（com.android.settings）」"
-                    }
-                    Text(
-                        statusText,
-                        style = MiuixTheme.textStyles.body1,
-                        fontWeight = FontWeight.Medium,
-                        color = if (scopeStatus == "absent") Color(0xFFD93025) else MiuixTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "当前设备识别：${if (isPad) "平板（Pad）" else "手机（Phone）"} · 修改开关或风格后点击下方「重启系统设置」即可生效，无需重启手机。",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
+            LspScopeNoticeCard(
+                scopeStatus = scopeStatus,
+                grantedText = "系统设置作用域：已勾选",
+                absentText = "系统设置作用域：未勾选（请前往 LSPosed 勾选「设置」）",
+                unknownText = "使用提示：需在 LSPosed 中勾选「设置（com.android.settings）」",
+                description = "当前设备识别：${if (isPad) "平板（Pad）" else "手机（Phone）"} · 修改开关或风格后点击下方「重启系统设置」即可生效，无需重启手机。",
+            )
         }
 
         item(key = "settings_switches") {

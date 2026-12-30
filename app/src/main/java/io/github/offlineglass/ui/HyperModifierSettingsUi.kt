@@ -3,10 +3,8 @@ package io.github.offlineglass.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +65,6 @@ internal fun rememberHyperModifierPrefs(): Pair<HyperModifierPrefs, (HyperModifi
 
 @Composable
 internal fun HmSwitchItem(
-    miuix: Boolean = true,
     title: String,
     summary: String,
     checked: Boolean,
@@ -78,13 +75,12 @@ internal fun HmSwitchItem(
 }
 
 @Composable
-internal fun HmCard(miuix: Boolean = true, content: @Composable () -> Unit) {
+internal fun HmCard(content: @Composable () -> Unit) {
     MCard(Modifier.fillMaxWidth(), allowTilt = false) { Column { content() } }
 }
 
 @Composable
 internal fun HmSlider(
-    miuix: Boolean = true,
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -96,16 +92,16 @@ internal fun HmSlider(
 }
 
 @Composable
-internal fun HmSectionTitle(miuix: Boolean = true, title: String) {
+internal fun HmSectionTitle(title: String) {
     ManagerCardTitle(title, Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp))
 }
 
 /**
- * The 4 requested SystemUI / AOD enhancements cleanly merged from HyperModifier
+ * The 5 requested SystemUI / AOD enhancements cleanly merged from HyperModifier
  * (strictly official stock soft-glass for lockscreen shortcuts — zero custom shader sliders).
  */
 @Composable
-internal fun SystemUiHyperModifierSection(miuix: Boolean = true) {
+internal fun SystemUiHyperModifierSection() {
     val (prefs, save) = rememberHyperModifierPrefs()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HmSectionTitle(title = "锁屏与息屏（源自 HyperModifier）")
@@ -195,23 +191,12 @@ internal fun LiquidTabThirdPartySettingsPage(
     settings: ManagerSettings,
     padding: PaddingValues,
     actions: UiActions,
-    miuix: Boolean = true,
 ) {
     val config = settings.appConfigs[target.packageName] ?: settings.glass
     val enabled = settings.appEnabled[target.packageName] != false
     fun save(value: GlassConfig) = actions.setAppConfig(target.packageName, value)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        contentPadding = PaddingValues(
-            start = managerInset(),
-            end = managerInset(),
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 16.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    ManagerSettingsList(padding) {
         item {
             HmCard {
                 HmSwitchItem(
@@ -266,20 +251,9 @@ internal fun LiquidTabThirdPartySettingsPage(
 internal fun HyperModifierAppDetailPage(
     route: String,
     padding: PaddingValues,
-    miuix: Boolean = true,
 ) {
     val (prefs, save) = rememberHyperModifierPrefs()
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        contentPadding = PaddingValues(
-            start = managerInset(),
-            end = managerInset(),
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 16.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    ManagerSettingsList(padding) {
         if (route == HM_COMMON_ROUTE) {
             item {
                 HmCard {
@@ -304,9 +278,9 @@ internal fun HyperModifierAppDetailPage(
                     ) { save(prefs.copy(hyperGlassifyHiddenNavigationLift = it)) }
                 }
             }
-            return@LazyColumn
+            return@ManagerSettingsList
         }
-        val entry = hmEntryFor(route.removePrefix(HM_ROUTE_PREFIX)) ?: return@LazyColumn
+        val entry = hmEntryFor(route.removePrefix(HM_ROUTE_PREFIX)) ?: return@ManagerSettingsList
         item {
             HmCard {
                 HmSwitchItem(
@@ -338,7 +312,6 @@ internal fun HyperModifierAppDetailPage(
 internal fun SystemUiBlurAndHeaderSection(
     config: GlassConfig,
     save: (GlassConfig) -> Unit,
-    miuix: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HmSectionTitle(title = "背景与模糊")

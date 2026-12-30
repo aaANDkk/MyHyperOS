@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.offlineglass.config.ModernSettingsBridge
@@ -34,7 +33,7 @@ internal fun SystemFrameworkThemeCrackCard() {
         prefs = next
         ThemeCrackSettingsStore.save(context, next)
     }
-    val scope = remember { ModernSettingsBridge.themeCrackScopeSummary() }
+    val scope = rememberResumedScopeStatus { ModernSettingsBridge.themeCrackScopeSummary() }
     val scopeMissing = scope == null || scope.contains("✗")
 
     MCard(Modifier.fillMaxWidth(), allowTilt = false) {
@@ -63,7 +62,7 @@ internal fun SystemFrameworkThemeCrackCard() {
                 Text(
                     "作用域状态：${scope ?: "无法读取，请在 LSPosed 中确认上述 4 项"}",
                     style = MiuixTheme.textStyles.body2,
-                    color = if (scopeMissing) Color(0xFFD93025) else MiuixTheme.colorScheme.primary,
+                    color = if (scopeMissing) ManagerColors.ErrorRed else MiuixTheme.colorScheme.primary,
                 )
                 Text(
                     "系统框架仅在主题校验期间临时放行 DRM，不影响其它 DRM 逻辑；" +

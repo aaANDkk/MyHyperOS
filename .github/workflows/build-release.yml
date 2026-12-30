@@ -113,6 +113,14 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v2.0.9 更新内容
+            - **全项目代码结构深度清洁（零 Hook 逻辑变更、零第三方库修改）**：
+              - **包目录规范化**：将 `com.aritxonly.myhypermodifier` 下全部 83 个错位嵌套文件移至对应包目录，全仓 815+ 源文件实现 **0 包名/目录不匹配**（100% 保留 Java 包级可见性）
+              - **移除无引用死资源与死符号**：删除 5 个未引用的旧版 `TaobaoCartSource*.kt`（约 2.3 MiB Base64 死代码，保留淘宝进程内实际调用的 `TaobaoFlashSource12620.kt`）；清理 UI 层废弃枚举/组件/诊断死函数及残留过时注释
+              - **管理器 UI 拆分与复用**：将 1,072 行 `MiuixUi.kt` 拆分为 `MiuixUi.kt` 壳层、`ManagerHomeScreen.kt`、`ManagerAppsScreen.kt`、`ManagerEffectControls.kt`、`ManagerSettingsComponents.kt` 与 `ManagerColors.kt`；统一各设置页列表容器（`ManagerSettingsList`）与 LSPosed 作用域提示卡（`LspScopeNoticeCard` + `rememberResumedScopeStatus`），移除 8 个组件中未使用的 `miuix: Boolean = true` 参数并清理全部多余 import
+              - **拆分 `GlassHostLayout.kt` 独立工具类**：将 `SquircleGeometry.kt`、`BloomTiltTracker.kt`、`SpringFloat.kt`、`BottomBarSquircleOutlineProvider.kt` 抽离为同包独立文件，保留原有实现零行为变更
+              - **安全与工程规范**：为 `SettingsProvider` 的 `METHOD_MI_MARKET_TAB_SET` 补齐调用方 UID/包名校验；为 release 缺少签名密钥时增加构建警告；新增根目录 `.editorconfig`
+
             ### v2.0.8 更新内容
             - **系统级 Hook 性能深度优化（零分配原生 libxposed `intercept`）**：
               - **系统界面（`com.android.systemui`）**：将 `ViewGroup.drawChild`（超级岛裁剪）、`RenderNode.beginRecording` / `setMode` / `setMiGlass` / `selectSource`（原生路径玻璃）、`RenderNode.setOutline`（通控/通知轮廓）、`View.dispatchAttachedToWindow`、`View.setMiShadow` 全面迁移至原生 `intercept` 零分配快速路径，消除每帧 `MethodHookParam` + `args[]` 堆分配及 `IdentityHashMap` 追踪开销

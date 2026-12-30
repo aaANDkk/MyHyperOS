@@ -106,9 +106,14 @@ class SettingsProvider : ContentProvider() {
             }
 
             ConfigContract.METHOD_MI_MARKET_TAB_SET -> {
-                val enabled = extras?.getBoolean(ConfigContract.KEY_MI_MARKET_TAB_ENABLED, true) ?: true
-                LocalSettings.setMiMarketTabEnabled(context, arg.orEmpty(), enabled)
-                Bundle.EMPTY
+                val callingUid = android.os.Binder.getCallingUid()
+                val callers = context.packageManager.getPackagesForUid(callingUid).orEmpty()
+                val accepted = callingUid == android.os.Process.myUid() || "com.xiaomi.market" in callers
+                if (accepted) {
+                    val enabled = extras?.getBoolean(ConfigContract.KEY_MI_MARKET_TAB_ENABLED, true) ?: true
+                    LocalSettings.setMiMarketTabEnabled(context, arg.orEmpty(), enabled)
+                }
+                Bundle().apply { putBoolean("accepted", accepted) }
             }
 
             else -> super.call(method, arg, extras) ?: Bundle.EMPTY

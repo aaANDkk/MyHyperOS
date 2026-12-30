@@ -14,7 +14,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 /**
  * Clean, lazy, zero-extra-thread dispatcher for the 10 active HyperModifier third-party
  * bottom-bar apps (XHS, QQ, Alipay, Douyin Lite, Kuaishou, Kuaishou Lite, PiliPlus,
- * Douyin Mall, NIO, Mi Music) and the 4 active SystemUI/AOD enhancements.
+ * Douyin Mall, NIO, Mi Music) and the 5 active SystemUI/AOD enhancements.
  * Disabled apps and disabled SystemUI enhancements install ZERO hooks.
  */
 public final class HyperModifierEntry {

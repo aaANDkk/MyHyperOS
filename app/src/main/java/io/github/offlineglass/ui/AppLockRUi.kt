@@ -1,17 +1,13 @@
 package io.github.offlineglass.ui
 
 import android.content.pm.ApplicationInfo
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -25,11 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.offlineglass.config.ModernSettingsBridge
@@ -72,39 +66,16 @@ internal fun SystemFrameworkSettingsPage(
     onOpenAppLockR: () -> Unit,
 ) {
     val (prefs, save) = rememberAppLockRPrefs()
-    val scopeStatus = remember { ModernSettingsBridge.systemFrameworkScopeStatus() }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = managerInset(),
-            end = managerInset(),
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 20.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val scopeStatus = rememberResumedScopeStatus { ModernSettingsBridge.systemFrameworkScopeStatus() }
+    ManagerSettingsList(padding) {
         item(key = "sysfw_scope_notice") {
-            MCard(Modifier.fillMaxWidth(), allowTilt = false) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    val statusText = when (scopeStatus) {
-                        "granted" -> "系统框架作用域：已勾选"
-                        "absent" -> "系统框架作用域：未勾选（请前往 LSPosed 勾选「系统框架」）"
-                        else -> "使用提示：需在 LSPosed 中勾选「系统框架」"
-                    }
-                    Text(
-                        statusText,
-                        style = MiuixTheme.textStyles.body1,
-                        fontWeight = FontWeight.Medium,
-                        color = if (scopeStatus == "absent") Color(0xFFD93025) else MiuixTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "首次勾选「系统框架」后需重启设备生效；以下功能均采用轻量钩子，关闭时直接放行原生逻辑。",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
+            LspScopeNoticeCard(
+                scopeStatus = scopeStatus,
+                grantedText = "系统框架作用域：已勾选",
+                absentText = "系统框架作用域：未勾选（请前往 LSPosed 勾选「系统框架」）",
+                unknownText = "使用提示：需在 LSPosed 中勾选「系统框架」",
+                description = "首次勾选「系统框架」后需重启设备生效；以下功能均采用轻量钩子，关闭时直接放行原生逻辑。",
+            )
         }
         item(key = "sysfw_applockr_entry") {
             MCard(Modifier.fillMaxWidth(), allowTilt = false) {
@@ -135,7 +106,7 @@ internal fun AppLockRSettingsPage(padding: PaddingValues) {
     var showSystemApps by remember { mutableStateOf(false) }
     var installedApps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    val scopeStatus = remember { ModernSettingsBridge.systemFrameworkScopeStatus() }
+    val scopeStatus = rememberResumedScopeStatus { ModernSettingsBridge.systemFrameworkScopeStatus() }
 
     LaunchedEffect(Unit) {
         val list = withContext(Dispatchers.IO) {
@@ -172,38 +143,15 @@ internal fun AppLockRSettingsPage(padding: PaddingValues) {
             )
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = managerInset(),
-            end = managerInset(),
-            top = padding.calculateTopPadding() + 4.dp,
-            bottom = padding.calculateBottomPadding() + 20.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    ManagerSettingsList(padding) {
         item(key = "applockr_scope_notice") {
-            MCard(Modifier.fillMaxWidth(), allowTilt = false) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    val statusText = when (scopeStatus) {
-                        "granted" -> "系统框架作用域：已勾选"
-                        "absent" -> "系统框架作用域：未勾选（请前往 LSPosed 勾选「系统框架」）"
-                        else -> "使用提示：需在 LSPosed 中勾选「系统框架」"
-                    }
-                    Text(
-                        statusText,
-                        style = MiuixTheme.textStyles.body1,
-                        fontWeight = FontWeight.Medium,
-                        color = if (scopeStatus == "absent") Color(0xFFD93025) else MiuixTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "仅在系统框架中轻量拦截 ProcessCleanerBase#killOnce，关闭或非清理场景零开销。首次勾选「系统框架」后需重启设备生效；修改下方应用名单实时生效，无需重启。",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
+            LspScopeNoticeCard(
+                scopeStatus = scopeStatus,
+                grantedText = "系统框架作用域：已勾选",
+                absentText = "系统框架作用域：未勾选（请前往 LSPosed 勾选「系统框架」）",
+                unknownText = "使用提示：需在 LSPosed 中勾选「系统框架」",
+                description = "仅在系统框架中轻量拦截 ProcessCleanerBase#killOnce，关闭或非清理场景零开销。首次勾选「系统框架」后需重启设备生效；修改下方应用名单实时生效，无需重启。",
+            )
         }
 
         item(key = "applockr_switches") {

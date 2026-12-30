@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 49
-        versionName = "2.0.8"
+        versionCode = 50
+        versionName = "2.0.9"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -102,6 +102,9 @@ android {
             buildConfigField("boolean", "INCLUDE_SYSTEM_UI", releaseIncludesSystemUi.toString())
             val hasCustomKeystore = !System.getenv("KEYSTORE_FILE").isNullOrBlank() &&
                 file(System.getenv("KEYSTORE_FILE")).isFile
+            if (!hasCustomKeystore) {
+                logger.warn("KEYSTORE_FILE is not configured; release build will fall back to debug signing.")
+            }
             signingConfig = if (hasCustomKeystore) signingConfigs.getByName("release")
                 else signingConfigs.getByName("debug")
             isMinifyEnabled = true

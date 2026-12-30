@@ -13,9 +13,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal data class SliderDetent(val value: Float, val label: String)
-internal val viscosityDetents = listOf(
-    SliderDetent(0f, "Alcohol"), SliderDetent(50f, "Oil"), SliderDetent(100f, "Honey"),
-)
 
 /** Raw pointer travel stays separate from snapping, so every detent can be escaped. */
 internal class SliderDetentController(
@@ -41,21 +38,6 @@ internal class SliderDetentController(
         previous = raw
         return Result(held ?: raw, haptic)
     }
-}
-
-internal fun verifyViscosityDetents() {
-    val drag = SliderDetentController(viscosityDetents, 0f..100f, 25f)
-    val enter = drag.move(49f)
-    check(enter.value == 50f && enter.haptic)
-    check(drag.move(51f).let { it.value == 50f && !it.haptic })
-    check(drag.move(53f).value == 53f)
-    check(drag.move(51f).haptic)
-    check(drag.move(0f).let { it.value == 0f && it.haptic })
-    check(drag.move(1f).let { it.value == 0f && !it.haptic })
-    check(drag.move(3f).value == 3f)
-    check(drag.move(100f).let { it.value == 100f && it.haptic })
-    check(!drag.move(99f).haptic)
-    check(drag.move(96f).value == 96f)
 }
 
 @Composable

@@ -24,19 +24,6 @@ internal class ManagerSliderGesture {
 
 internal val LocalManagerSliderGesture = staticCompositionLocalOf<ManagerSliderGesture?> { null }
 
-internal fun verifyManagerSliderGesture() {
-    val owner = ManagerSliderGesture()
-    check(!owner.active)
-    owner.acquire(); owner.acquire()
-    check(owner.active)
-    owner.release()
-    check(owner.active) // nested card + thumb observers must not release early
-    owner.release()
-    check(!owner.active)
-    owner.release()
-    check(!owner.active)
-}
-
 @Composable
 internal fun Modifier.managerSliderGesture(): Modifier {
     val owner = LocalManagerSliderGesture.current ?: return this

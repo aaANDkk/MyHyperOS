@@ -9,7 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Clean remote-preferences store for merged HyperModifier features
- * (third-party bottom bars + 4 SystemUI lockscreen/AOD/notification-bottom hooks).
+ * (third-party bottom bars + 5 SystemUI lockscreen/AOD/notification-bottom hooks).
  */
 final class ModuleSettings {
     private static final String TAG = "MyHyperOS-HM";
@@ -24,7 +24,7 @@ final class ModuleSettings {
     static volatile boolean disableShadeGlassHooks = false;
     static volatile int deviceModeOverride = LargeScreenDevicePolicy.AUTO;
 
-    // 4 SystemUI / AOD features merged from HyperModifier
+    // 5 SystemUI / AOD features merged from HyperModifier
     static volatile boolean forceLockscreenClockColon = false;
     static volatile boolean aodClockWeightEnabled = false;
     static volatile int aodClockWeight = 400;

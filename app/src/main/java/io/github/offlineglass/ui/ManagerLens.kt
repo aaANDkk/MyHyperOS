@@ -117,8 +117,3 @@ half4 main(float2 coord) {
 }
 """)
 
-internal fun verifyManagerPostureShaders() {
-    android.graphics.RuntimeShader(LENS_SHADER)
-    android.graphics.RuntimeShader(DISPERSION_SHADER)
-}
-
