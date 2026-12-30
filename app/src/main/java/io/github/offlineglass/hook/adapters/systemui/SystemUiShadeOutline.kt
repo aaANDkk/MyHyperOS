@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.graphics.RenderNode
 import android.os.Looper
 import android.view.View
+import io.github.libxposed.api.XposedInterface
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
@@ -46,34 +47,35 @@ internal object SystemUiShadeOutline {
             val getter = SystemUiMemberContract.unique(View::class.java, "getRenderNode", RenderNode::class.java)
             val publish = SystemUiMemberContract.unique(RenderNode::class.java, "setOutline",
                 Boolean::class.javaPrimitiveType, Outline::class.java)
-            XposedBridge.hookMethod(publish, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (bindings.isEmpty()) return
-                    val config = SystemUiGlass.config ?: return
-                    if (!config.enabled || Looper.myLooper() != Looper.getMainLooper()) return
-                    val binding = bindings[p.thisObject] ?: return
-                    val surface = binding.surface.get() ?: return
-                    if (!config.lockEnabled && SystemUiGlass.modeFor(surface) == SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION) return
-                    val host = binding.host.get() ?: return
-                    val source = p.args[0] as? Outline ?: return
+            XposedBridge.framework().hook(publish)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (bindings.isEmpty()) return@intercept chain.proceed()
+                    val config = SystemUiGlass.config ?: return@intercept chain.proceed()
+                    if (!config.enabled || Looper.myLooper() != Looper.getMainLooper()) return@intercept chain.proceed()
+                    val binding = bindings[chain.thisObject] ?: return@intercept chain.proceed()
+                    val surface = binding.surface.get() ?: return@intercept chain.proceed()
+                    if (!config.lockEnabled && SystemUiGlass.modeFor(surface) == SystemUiScope.Mode.LOCKSCREEN_NOTIFICATION) {
+                        return@intercept chain.proceed()
+                    }
+                    val host = binding.host.get() ?: return@intercept chain.proceed()
+                    val source = chain.getArg(0) as? Outline ?: return@intercept chain.proceed()
                     if (SystemUiVolumePopup.publish(host, source, binding.output, binding.rect)) {
                         if (config.systemUiGlasmioCurve &&
                             (SystemUiNativePathGlass.hasLayer(surface) || !SystemUiNativePathGlass.isRectangularNativeBlur(surface))) {
                             binding.publishGlasmio(binding.output.radius)
                         }
-                        p.args[0] = binding.output
-                        return
+                        return@intercept chain.proceed(arrayOf(binding.output))
                     }
                     if (!SystemUiGlass.isPlate(surface) || SystemUiGlass.isFill(surface) ||
-                        (host !== surface && surface.parent !== host)) return
+                        (host !== surface && surface.parent !== host)) return@intercept chain.proceed()
                     if (host === surface && SystemUiHeadsUp.publishMiniWindowOutline(surface, source, binding.output, binding.rect)) {
                         if (config.systemUiGlasmioCurve) SystemUiGlass.launchShape(surface)?.let {
                             binding.publishGlasmio(it.topRadius, it.bottomRadius)
                         }
-                        p.args[0] = binding.output
-                        return
+                        return@intercept chain.proceed(arrayOf(binding.output))
                     }
-                    if (!source.getRect(binding.rect) || binding.rect.isEmpty) return
+                    if (!source.getRect(binding.rect) || binding.rect.isEmpty) return@intercept chain.proceed()
                     if (host === surface && SystemUiGlass.preservesNativeRadius(surface) &&
                         host.width > 0 && host.height > 0 &&
                         binding.rect.left == 0 && binding.rect.top == 0 &&
@@ -88,7 +90,7 @@ internal object SystemUiShadeOutline {
                     if (host === surface && SystemUiGlass.isNotificationBackground(surface)) {
                         SystemUiGlass.publishNotificationOutline(surface, binding.rect.bottom, source.radius)
                     }
-                    if (SystemUiGlass.isNativeSdfMorph(surface)) return
+                    if (SystemUiGlass.isNativeSdfMorph(surface)) return@intercept chain.proceed()
                     // Never publish a non-rectangular path outline while HWUI's native
                     // rectangular blur/glass pass (BACKGROUND_MODE=1) is still active on
                     // the surface; doing so degrades HyperOS 4 MiGlass to plain blur.
@@ -99,9 +101,9 @@ internal object SystemUiShadeOutline {
                         config.systemUiShadeContinuousCorners && pathSafe && SystemUiGlass.usesPanelRadius(surface)
                     val wideRadius = SystemUiControlGeometry.nativeCardRadius(surface)
                     val originalRadius = wideRadius ?: source.radius
-                    if (originalRadius <= 0f) return
+                    if (originalRadius <= 0f) return@intercept chain.proceed()
                     val scaled = SystemUiGlass.scaledCornerRadius(surface, originalRadius)
-                    if (scaled == originalRadius && !continuousClip && wideRadius == null) return
+                    if (scaled == originalRadius && !continuousClip && wideRadius == null) return@intercept chain.proceed()
                     val r = SystemUiMaterial.fittedRadius(binding.rect.width().toFloat(), binding.rect.height().toFloat(),
                         scaled)
                     // Owned liquid plates already publish their fitted path. The native
@@ -127,9 +129,8 @@ internal object SystemUiShadeOutline {
                         binding.output.setRoundRect(binding.rect, r)
                     }
                     binding.output.alpha = source.alpha
-                    p.args[0] = binding.output
+                    chain.proceed(arrayOf(binding.output))
                 }
-            })
             getNode = getter
         }.onFailure { SystemUiGlass.diagnostic("shade outline contract: ${it.message}") }
     }

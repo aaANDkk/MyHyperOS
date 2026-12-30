@@ -23,12 +23,6 @@ internal fun TopBarLayoutContributorCard(miuix: Boolean = false) = ProfileInfoCa
 )
 
 @Composable
-internal fun BilibiliSearchContributorCard(miuix: Boolean = false) = ProfileInfoCard(
-    "天才猫猫", "感谢提供哔哩哔哩搜索页创意。", R.drawable.bilibili_search_contributor,
-    "https://www.coolapk.com/u/5819994", miuix,
-)
-
-@Composable
 internal fun GlasmioContributorCard(miuix: Boolean = false) = ProfileInfoCard(
     "喵鲨", "感谢开发并开源 Glasmio。", R.drawable.glasmio_contributor,
     "https://www.coolapk.com/u/27290696", miuix,

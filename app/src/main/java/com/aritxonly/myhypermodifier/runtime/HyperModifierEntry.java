@@ -20,6 +20,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 public final class HyperModifierEntry {
     private static final String TAG = "MyHyperOS-HM";
     private static final String PREFS_NAME = "modifier_settings";
+    private static final AtomicBoolean PREFS_BOUND = new AtomicBoolean();
     private static final AtomicBoolean SYSTEM_UI_SCHEDULED = new AtomicBoolean();
     private static final AtomicBoolean SYSTEM_UI_INITIALIZED = new AtomicBoolean();
     private static final AtomicBoolean SYSTEM_UI_LISTENER_BOUND = new AtomicBoolean();
@@ -174,10 +175,12 @@ public final class HyperModifierEntry {
     }
 
     private static void bindPrefs(XposedModule module) {
+        if (!PREFS_BOUND.compareAndSet(false, true)) return;
         try {
             ModuleSettings.setRemotePreferences(module.getRemotePreferences(PREFS_NAME));
             ModuleSettings.ensureLoaded();
         } catch (Throwable error) {
+            PREFS_BOUND.set(false);
             Log.w(TAG, "Could not bind modifier_settings remote prefs", error);
         }
     }

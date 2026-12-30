@@ -1554,6 +1554,8 @@ internal var barVisibilityAnimating = false
     internal var msgScrolledToStop = false
 
     private var msgScrollListenerAttached = false
+    private var msgScrollChangedListener: android.view.ViewTreeObserver.OnScrollChangedListener? = null
+    private var msgScrollObserverRef: java.lang.ref.WeakReference<android.view.ViewTreeObserver>? = null
 
     private var msgUserTouching = false
 
@@ -3220,6 +3222,13 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
             removeCallbacks(continuousPumpRunnable)
             continuousPumpPending = false
         }
+        removeCallbacks(msgScrollHideRunnable)
+        msgScrollChangedListener?.let { listener ->
+            msgScrollObserverRef?.get()?.takeIf { it.isAlive }?.removeOnScrollChangedListener(listener)
+        }
+        msgScrollChangedListener = null
+        msgScrollObserverRef = null
+        msgScrollListenerAttached = false
         bottomEdge?.dispose()
         bottomEdge = null
         glasmio?.dispose()
@@ -15132,39 +15141,28 @@ internal fun isDarkGlass(): Boolean {
         if (msgScrollListenerAttached) return
 
         val root = rootView ?: return
-
-        root.viewTreeObserver.addOnScrollChangedListener {
-
+        val listener = android.view.ViewTreeObserver.OnScrollChangedListener {
             val isMessageTab = (targetAdapter?.scrollStopHideTab(selectedIndex) == true) ||
                 (appNavigationState?.pageRequiresScrollStopHide(selectedIndex) == true) ||
-
                 (context.packageName == MEITUAN_TAKEOUT_PACKAGE &&
-
                     (selectedIndex == MEITUAN_TAKEOUT_ORDER_INDEX || selectedIndex == MEITUAN_TAKEOUT_PROFILE_INDEX))
-
             if (isMessageTab) {
-
                 removeCallbacks(msgScrollHideRunnable)
-
                 if (msgScrolledToStop) {
-
                     msgScrolledToStop = false
-
                 }
-
                 postDelayed(msgScrollHideRunnable,
-
                     if (targetAdapter?.scrollStopHideTab(selectedIndex) == true)
                         targetAdapter?.scrollStopHideDelayMs(selectedIndex) ?: 1_000L
                     else if (context.packageName == MEITUAN_TAKEOUT_PACKAGE && selectedIndex == MEITUAN_TAKEOUT_ORDER_INDEX) 800L
-
                     else if (context.packageName == MEITUAN_TAKEOUT_PACKAGE && selectedIndex == MEITUAN_TAKEOUT_PROFILE_INDEX) 1500L
-
                     else 1000L)
-
             }
-
         }
+        val observer = root.viewTreeObserver
+        observer.addOnScrollChangedListener(listener)
+        msgScrollChangedListener = listener
+        msgScrollObserverRef = java.lang.ref.WeakReference(observer)
 
         // Track touch state: don't hide while user is dragging
 

@@ -14,12 +14,15 @@ import android.util.SparseArray
 import android.util.TypedValue
 import android.widget.ImageView
 import android.widget.Toast
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.offlineglass.BuildConfig
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.util.Locale
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -50,9 +53,11 @@ internal object SystemSettingsHook {
     @Volatile private var isPad = false
     @Volatile private var frameworkName: String = ""
     @Volatile private var idToIconName: SparseArray<String>? = null
+    @Volatile private var settingsResourcesRef: WeakReference<Resources>? = null
     @Volatile private var cachedModRes: Resources? = null
 
     private val drawableStateCache = ConcurrentHashMap<String, Drawable.ConstantState>()
+    private val nonSettingsResources = WeakHashMap<Resources, Boolean>()
     private val mapLock = Any()
     private val modResLock = Any()
     private val inModuleResLoad = ThreadLocal<Boolean>()
@@ -118,7 +123,7 @@ internal object SystemSettingsHook {
         isPad = SystemSettingsConfig.isTabletDevice()
         frameworkName = runCatching { module.frameworkName }.getOrDefault("")
         bindRemotePrefs(module)
-        installIconHook()
+        installIconHook(module)
         installHomepageEntriesHook(classLoader)
         XposedBridge.log(
             "MyHyperOS SystemSettingsHook installed (isPad=$isPad, fw=$frameworkName, " +
@@ -146,24 +151,24 @@ internal object SystemSettingsHook {
         lsposedEntry = prefs.getBoolean(SystemSettingsConfig.KEY_LSPOSED_ENTRY, SystemSettingsConfig.DEFAULT_LSPOSED_ENTRY)
     }
 
-    private fun installIconHook() {
+    private fun installIconHook(module: XposedModule) {
         var hooked = 0
+        val resHooker = XposedInterface.Hooker { chain ->
+            if (!enabled || !iconBeautify) return@Hooker chain.proceed()
+            val resId = chain.getArg(0) as? Int ?: return@Hooker chain.proceed()
+            if (resId ushr 24 != 0x7f || inModuleResLoad.get() == true) return@Hooker chain.proceed()
+            val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
+            resolveBeautifiedDrawable(res, resId) ?: chain.proceed()
+        }
         runCatching {
             val getDrawable = Resources::class.java.getMethod(
                 "getDrawable",
                 Int::class.javaPrimitiveType,
                 Resources.Theme::class.java,
             )
-            XposedBridge.hookMethod(getDrawable, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!enabled || !iconBeautify || inModuleResLoad.get() == true) return
-                    val resId = p.args[0] as? Int ?: return
-                    if (resId ushr 24 != 0x7f) return
-                    val res = p.thisObject as? Resources ?: return
-                    val drawable = resolveBeautifiedDrawable(res, resId) ?: return
-                    p.result = drawable
-                }
-            })
+            module.hook(getDrawable)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept(resHooker)
             hooked++
         }
         runCatching {
@@ -173,19 +178,19 @@ internal object SystemSettingsHook {
                 Int::class.javaPrimitiveType,
                 Resources.Theme::class.java,
             )
-            XposedBridge.hookMethod(getForDensity, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!enabled || !iconBeautify || inModuleResLoad.get() == true) return
-                    val resId = p.args[0] as? Int ?: return
-                    if (resId ushr 24 != 0x7f) return
-                    val res = p.thisObject as? Resources ?: return
-                    val drawable = resolveBeautifiedDrawable(res, resId) ?: return
-                    p.result = drawable
-                }
-            })
+            module.hook(getForDensity)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept(resHooker)
             hooked++
         }
 
+        val implHooker = XposedInterface.Hooker { chain ->
+            if (!enabled || !iconBeautify) return@Hooker chain.proceed()
+            val resId = chain.getArg(2) as? Int ?: return@Hooker chain.proceed()
+            if (resId ushr 24 != 0x7f || inModuleResLoad.get() == true) return@Hooker chain.proceed()
+            val res = chain.getArg(0) as? Resources ?: return@Hooker chain.proceed()
+            resolveBeautifiedDrawable(res, resId) ?: chain.proceed()
+        }
         for (implName in listOf("android.content.res.MiuiResourcesImpl", "android.content.res.ResourcesImpl")) {
             runCatching {
                 val implCls = Class.forName(implName)
@@ -198,16 +203,9 @@ internal object SystemSettingsHook {
                 }
                 for (method in methods) {
                     method.isAccessible = true
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(p: MethodHookParam) {
-                            if (!enabled || !iconBeautify || inModuleResLoad.get() == true) return
-                            val resId = p.args[2] as? Int ?: return
-                            if (resId ushr 24 != 0x7f) return
-                            val res = p.args[0] as? Resources ?: return
-                            val drawable = resolveBeautifiedDrawable(res, resId) ?: return
-                            p.result = drawable
-                        }
-                    })
+                    module.hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                        .intercept(implHooker)
                     hooked++
                 }
             }
@@ -217,10 +215,14 @@ internal object SystemSettingsHook {
 
     private fun ensureIdMap(res: Resources, sampleId: Int): SparseArray<String>? {
         idToIconName?.let { return it }
-        val pkg = runCatching { res.getResourcePackageName(sampleId) }.getOrNull() ?: return null
-        if (pkg != SETTINGS_PKG) return null
         synchronized(mapLock) {
             idToIconName?.let { return it }
+            if (nonSettingsResources[res] == true) return null
+            val pkg = runCatching { res.getResourcePackageName(sampleId) }.getOrNull() ?: return null
+            if (pkg != SETTINGS_PKG) {
+                nonSettingsResources[res] = true
+                return null
+            }
             val map = SparseArray<String>(ICON_RESOURCE_NAMES.size)
             for (name in ICON_RESOURCE_NAMES) {
                 val id = res.getIdentifier(name, "drawable", SETTINGS_PKG)
@@ -229,7 +231,9 @@ internal object SystemSettingsHook {
                     map.put(id, targetName)
                 }
             }
+            settingsResourcesRef = WeakReference(res)
             idToIconName = map
+            nonSettingsResources.clear()
             XposedBridge.log("MyHyperOS SystemSettings vector icon map ready: ${map.size()} icons (isPad=$isPad)")
             return map
         }
@@ -284,8 +288,11 @@ internal object SystemSettingsHook {
     private fun resolveBeautifiedDrawable(res: Resources, resId: Int): Drawable? {
         val map = ensureIdMap(res, resId) ?: return null
         val iconName = map.get(resId) ?: return null
-        val pkg = runCatching { res.getResourcePackageName(resId) }.getOrNull()
-        if (pkg != SETTINGS_PKG) return null
+        if (res !== settingsResourcesRef?.get()) {
+            val pkg = runCatching { res.getResourcePackageName(resId) }.getOrNull()
+            if (pkg != SETTINGS_PKG) return null
+            settingsResourcesRef = WeakReference(res)
+        }
         return loadModuleDrawable(res, iconName)
     }
 

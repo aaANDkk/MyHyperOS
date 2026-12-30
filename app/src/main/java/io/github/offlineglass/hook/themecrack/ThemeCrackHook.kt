@@ -2,6 +2,7 @@ package io.github.offlineglass.hook.themecrack
 
 import android.app.Application
 import android.util.Log
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
@@ -51,7 +52,7 @@ internal object ThemeCrackHook {
         if (!systemInstalling.compareAndSet(false, true)) return
         try {
             ThemeCrackState.bind(module)
-            val result = runCatching { installFramework(classLoader) }
+            val result = runCatching { installFramework(module, classLoader) }
             if (result.isSuccess) systemInstalled.set(true)
             else log("system framework hooks unavailable: ${result.exceptionOrNull()}")
         } finally {
@@ -73,7 +74,7 @@ internal object ThemeCrackHook {
     }
 
     // ------------------------------------------------------------ system_server
-    private fun installFramework(loader: ClassLoader) {
+    private fun installFramework(module: XposedModule, loader: ClassLoader) {
         val receiver = Class.forName("miui.drm.ThemeReceiver", false, loader)
         val manager = Class.forName("miui.drm.DrmManager", false, loader)
         val success = Class.forName("miui.drm.DrmManager\$DrmResult", false, loader)
@@ -88,16 +89,20 @@ internal object ThemeCrackHook {
         val validateMethods = receiver.declaredMethods.filter { it.name == "validateTheme" }
         if (validateMethods.isEmpty()) error("ThemeReceiver.validateTheme not found")
         validateMethods.forEach { method ->
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                if (ThemeCrackState.isEnabled()) validating.set(validating.get() + 1)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                val depth = validating.get()
-                if (depth > 0) validating.set(depth - 1)
-            }
-            })
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val entered = ThemeCrackState.isEnabled()
+                    if (entered) validating.set(validating.get() + 1)
+                    try {
+                        chain.proceed()
+                    } finally {
+                        if (entered) {
+                            val depth = validating.get()
+                            if (depth > 1) validating.set(depth - 1) else validating.remove()
+                        }
+                    }
+                }
         }
 
         // Only hook overloads that actually return DrmResult. A future ROM adding
@@ -106,12 +111,12 @@ internal object ThemeCrackHook {
         manager.declaredMethods
             .filter { it.name == "isLegal" && it.returnType.isAssignableFrom(success.javaClass) }
             .forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!ThemeCrackState.isEnabled() || validating.get() <= 0) return
-                        param.setResult(success)
+                module.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        if (ThemeCrackState.isEnabled() && validating.get() > 0) success
+                        else chain.proceed()
                     }
-                })
                 legalHooks++
             }
         if (legalHooks == 0) error("DrmManager.isLegal not found")
@@ -150,12 +155,22 @@ internal object ThemeCrackHook {
             log("ThemeManager OnlineResourceDetail.toResource not found")
             return
         }
+        val boughtField = runCatching {
+            var cur: Class<*>? = type
+            var found: Field? = null
+            while (cur != null && found == null) {
+                found = runCatching { cur.getDeclaredField("bought").apply { isAccessible = true } }.getOrNull()
+                cur = cur.superclass
+            }
+            found
+        }.getOrNull()
         methods.forEach { method ->
             XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!ThemeCrackState.isEnabled()) return
                     val target = param.thisObject ?: return
-                    setFieldValue(target, "bought", true)
+                    if (boughtField != null) runCatching { boughtField.set(target, true) }
+                    else setFieldValue(target, "bought", true)
                 }
             })
         }

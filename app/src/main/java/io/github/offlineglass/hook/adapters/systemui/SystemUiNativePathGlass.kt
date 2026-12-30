@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Looper
 import android.view.View
+import io.github.libxposed.api.XposedInterface
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
@@ -89,17 +90,20 @@ internal object SystemUiNativePathGlass {
         installed = true
         val hooks = mutableListOf<XC_MethodHook.Unhook>()
         runCatching {
+            val fw = XposedBridge.framework()
             val api = Contract()
-            hooks += XposedBridge.hookMethod(api.token, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!onMain() || p.hasThrowable()) return
-                    val view = p.thisObject as View
-                    val value = p.args[0] as? FloatArray
+            hooks += fw.hook(api.token)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!onMain()) return@intercept result
+                    val view = chain.thisObject as View
+                    val value = chain.getArg(0) as? FloatArray
                     if (value == null || value.size != TOKEN_SIZE || !value.all { it.isFinite() } ||
                         value[EDGE_WIDTH] <= 0f || value[EDGE_POWER] <= 0f) {
                         tokens.remove(view)
                         clear(view)
-                        return
+                        return@intercept result
                     }
                     val existing = tokens[view]
                     if (existing == null || !existing.contentEquals(value)) {
@@ -112,26 +116,30 @@ internal object SystemUiNativePathGlass {
                         dirtyViews[view] = true
                         SystemUiIslandExpanded.onNativeGlassPending(view)
                     }
-                }
-            })
-            hooks += XposedBridge.hookMethod(api.selectSource, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!onMain() || p.hasThrowable()) return
-                    val view = p.thisObject as View
-                    val source = p.args[0] as? View
+                    result
+                }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+            hooks += fw.hook(api.selectSource)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!onMain()) return@intercept result
+                    val view = chain.thisObject as View
+                    val source = chain.getArg(0) as? View
                     if (source == null) {
                         if (sources.remove(view) != null) dirtyViews[view] = true
                     } else if (sources[view]?.get() !== source) {
                         sources[view] = WeakReference(source)
                         dirtyViews[view] = true
                     }
-                }
-            })
-            hooks += XposedBridge.hookMethod(api.setMode, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!onMain() || writingMode) return
-                    val view = p.thisObject as View
-                    if (p.args[0] != BACKGROUND_MODE) {
+                    result
+                }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+            hooks += fw.hook(api.setMode)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (writingMode || !onMain()) return@intercept chain.proceed()
+                    val view = chain.thisObject as View
+                    val mode = chain.getArg(0)
+                    if (mode != BACKGROUND_MODE) {
                         if (layers.containsKey(view)) drop(view)
                     } else {
                         // On expanded Super Island views, song changes or screen lock/unlock re-enable
@@ -143,23 +151,21 @@ internal object SystemUiNativePathGlass {
                         dirtyViews[view] = true
                         SystemUiIslandExpanded.onBeforeRectangularBlur(view)
                     }
-                }
-
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!onMain() || writingMode || p.hasThrowable()) return
-                    val view = p.thisObject as View
-                    if (p.args[0] == BACKGROUND_MODE && SystemUiIslandExpanded.isTracked(view)) {
+                    val result = chain.proceed()
+                    if (mode == BACKGROUND_MODE && SystemUiIslandExpanded.isTracked(view)) {
                         // Defer upgrade to onPreDraw so updateBackgroundBg finishes Step 3
                         // (setMiViewMaterialType(1) + setMiGlass) before we build PATH_MODE.
                         SystemUiIslandExpanded.onNativeGlassPending(view)
                     }
-                }
-            })
-            hooks += XposedBridge.hookMethod(api.beginRecording, object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (owners.isEmpty() || p.hasThrowable() || !onMain()) return
-                    val layer = owners[p.thisObject] ?: return
-                    val canvas = p.result as? RecordingCanvas ?: return
+                    result
+                }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+            hooks += fw.hook(api.beginRecording)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (owners.isEmpty() || !onMain()) return@intercept result
+                    val layer = owners[chain.thisObject] ?: return@intercept result
+                    val canvas = result as? RecordingCanvas ?: return@intercept result
                     layer.ensureRecorded()
                     canvas.drawRenderNode(layer.node)
                     layer.injected = true
@@ -167,8 +173,8 @@ internal object SystemUiNativePathGlass {
                         if (recordings < Int.MAX_VALUE) recordings++
                         seen += layer.role
                     }
-                }
-            })
+                    result
+                }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
             contract = api
         }.onFailure { error ->
             installed = false

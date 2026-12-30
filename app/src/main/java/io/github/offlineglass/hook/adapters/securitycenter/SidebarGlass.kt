@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.RelativeLayout
+import io.github.libxposed.api.XposedInterface
 import io.github.offlineglass.config.ConfigContract
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.hook.HookConfigReader
@@ -149,28 +150,30 @@ internal object SidebarGlass {
         }
 
         shadowHookInstalled = true
-        XposedBridge.hookMethod(set6, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (replayingShadow || !enabled || p.args[5] != true) return
-                val v = p.thisObject as? View ?: return
-                if (isSidebarView(v)) p.args[5] = false
+        val fw = XposedBridge.framework()
+        fw.hook(set6)
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+            .intercept { chain ->
+                if (replayingShadow || !enabled || chain.getArg(5) != true) return@intercept chain.proceed()
+                val v = chain.thisObject as? View ?: return@intercept chain.proceed()
+                if (!isSidebarView(v)) return@intercept chain.proceed()
+                chain.proceed(arrayOf(chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), chain.getArg(4), false))
             }
-        })
         if (set5 != null) {
-            XposedBridge.hookMethod(set5, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (replayingShadow || !enabled) return
-                    val v = p.thisObject as? View ?: return
-                    if (!isSidebarView(v)) return
+            fw.hook(set5)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (replayingShadow || !enabled) return@intercept chain.proceed()
+                    val v = chain.thisObject as? View ?: return@intercept chain.proceed()
+                    if (!isSidebarView(v)) return@intercept chain.proceed()
                     replayingShadow = true
                     try {
-                        set6.invoke(v, p.args[0], p.args[1], p.args[2], p.args[3], p.args[4], false)
-                        p.result = null
+                        set6.invoke(v, chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), chain.getArg(4), false)
+                        null
                     } finally {
                         replayingShadow = false
                     }
                 }
-            })
         }
     }
 
@@ -419,71 +422,83 @@ internal object SidebarGlass {
             installed = true
             val hooks = mutableListOf<XC_MethodHook.Unhook>()
             runCatching {
+                val fw = XposedBridge.framework()
                 val api = Contract()
-                hooks += XposedBridge.hookMethod(api.token, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!onMain() || p.hasThrowable()) return
-                        val view = p.thisObject as View
-                        val value = p.args[0] as? FloatArray
+                hooks += fw.hook(api.token)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (!onMain()) return@intercept result
+                        val view = chain.thisObject as View
+                        val value = chain.getArg(0) as? FloatArray
                         if (value == null || value.size != TOKEN_SIZE || !value.all { it.isFinite() } ||
                             value[EDGE_WIDTH] <= 0f || value[EDGE_POWER] <= 0f) {
                             tokens.remove(view)
                             clear(view)
-                            return
+                            return@intercept result
                         }
                         val existing = tokens[view]
                         if (existing == null || !existing.contentEquals(value)) {
                             tokens[view] = value.copyOf()
                             dirtyViews[view] = true
                         }
-                    }
-                })
-                hooks += XposedBridge.hookMethod(api.selectSource, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (!onMain() || p.hasThrowable()) return
-                        val view = p.thisObject as View
-                        val source = p.args[0] as? View
+                        result
+                    }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+                hooks += fw.hook(api.selectSource)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (!onMain()) return@intercept result
+                        val view = chain.thisObject as View
+                        val source = chain.getArg(0) as? View
                         if (source == null) {
                             if (sources.remove(view) != null) dirtyViews[view] = true
                         } else if (sources[view]?.get() !== source) {
                             sources[view] = WeakReference(source)
                             dirtyViews[view] = true
                         }
-                    }
-                })
-                hooks += XposedBridge.hookMethod(api.setMode, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(p: MethodHookParam) {
-                        if (writingMode || !onMain()) return
-                        val view = p.thisObject as View
-                        if (p.args[0] != BACKGROUND_MODE) {
-                            if (layers.containsKey(view)) drop(view)
-                        } else if (observers.containsKey(view)) {
-                            dirtyViews[view] = true
+                        result
+                    }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+                hooks += fw.hook(api.setMode)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        if (!writingMode && onMain()) {
+                            val view = chain.thisObject as View
+                            if (chain.getArg(0) != BACKGROUND_MODE) {
+                                if (layers.containsKey(view)) drop(view)
+                            } else if (observers.containsKey(view)) {
+                                dirtyViews[view] = true
+                            }
                         }
-                    }
-                })
-                hooks += XposedBridge.hookMethod(api.beginRecording, object : XC_MethodHook() {
-                    override fun afterHookedMethod(p: MethodHookParam) {
-                        if (owners.isEmpty() || p.hasThrowable() || !onMain()) return
-                        val layer = owners[p.thisObject] ?: return
-                        val canvas = p.result as? RecordingCanvas ?: return
+                        chain.proceed()
+                    }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+                hooks += fw.hook(api.beginRecording)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (owners.isEmpty() || !onMain()) return@intercept result
+                        val layer = owners[chain.thisObject] ?: return@intercept result
+                        val canvas = result as? RecordingCanvas ?: return@intercept result
                         canvas.drawRenderNode(layer.node)
-                    }
-                })
-                hooks += XposedBridge.hookMethod(api.setOutline, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(p: MethodHookParam) {
-                        if (!enabled || outlineBindings.isEmpty() || !onMain()) return
-                        val binding = outlineBindings[p.thisObject] ?: return
-                        val host = binding.host.get() ?: return
-                        val source = p.args[0] as? Outline ?: return
-                        if (!host.clipToOutline || !source.getRect(binding.rect) || binding.rect.isEmpty) return
+                        result
+                    }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
+                hooks += fw.hook(api.setOutline)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        if (!enabled || outlineBindings.isEmpty() || !onMain()) return@intercept chain.proceed()
+                        val binding = outlineBindings[chain.thisObject] ?: return@intercept chain.proceed()
+                        val host = binding.host.get() ?: return@intercept chain.proceed()
+                        val source = chain.getArg(0) as? Outline ?: return@intercept chain.proceed()
+                        if (!host.clipToOutline || !source.getRect(binding.rect) || binding.rect.isEmpty) {
+                            return@intercept chain.proceed()
+                        }
                         val r = source.radius
-                        if (!r.isFinite() || r <= 0f) return
+                        if (!r.isFinite() || r <= 0f) return@intercept chain.proceed()
                         // Never publish a path outline while rectangular MiGlass/blur is active.
                         val hasPathGlass = layers.containsKey(host)
                         val rectangularActive = !hasPathGlass &&
                             runCatching { (api.getMode.invoke(host) as? Int) == BACKGROUND_MODE }.getOrDefault(false)
-                        if (rectangularActive) return
+                        if (rectangularActive) return@intercept chain.proceed()
                         val width = binding.rect.width().toFloat()
                         val height = binding.rect.height().toFloat()
                         val fitted = minOf(r, minOf(width, height) * .5f)
@@ -496,9 +511,8 @@ internal object SidebarGlass {
                             dirtyViews[host] = true
                         }
                         binding.output.alpha = source.alpha
-                        p.args[0] = binding.output
-                    }
-                })
+                        chain.proceed(arrayOf(binding.output))
+                    }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
                 contract = api
             }.onFailure { error ->
                 hooks.forEach { it.unhook() }

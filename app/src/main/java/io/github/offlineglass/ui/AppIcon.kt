@@ -16,7 +16,7 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
-import androidx.compose.material3.MaterialTheme
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.offlineglass.ui.ManagerMaterialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +53,15 @@ internal val appIconInset = (68.dp - 48.dp) / 2
 
 @Composable
 fun AppIcon(packageName: String, displayName: String, modifier: Modifier = Modifier) {
+    if (packageName == HyperOsApps.route) {
+        Image(
+            painter = painterResource(R.drawable.ic_xiaomi_hyperos),
+            contentDescription = displayName,
+            // The bundled 192 px artwork has a 4 px transparent border.
+            modifier = modifier.size(48.dp).scale(192f / 184f),
+        )
+        return
+    }
     // Use the alpha of the actual HyperOS artwork, excluding its transparent padding.
     val mask = ImageBitmap.imageResource(R.drawable.ic_xiaomi_hyperos)
     val icon = modifier.size(48.dp).graphicsLayer {
@@ -62,15 +71,6 @@ fun AppIcon(packageName: String, displayName: String, modifier: Modifier = Modif
         drawImage(mask, srcOffset = IntOffset(4, 4), srcSize = IntSize(184, 184),
             dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
             blendMode = BlendMode.DstIn)
-    }
-    if (packageName == HyperOsApps.route) {
-        Image(
-            painter = painterResource(R.drawable.ic_xiaomi_hyperos),
-            contentDescription = displayName,
-            // The bundled 192 px artwork has a 4 px transparent border.
-            modifier = modifier.size(48.dp).scale(192f / 184f),
-        )
-        return
     }
     val context = LocalContext.current
     var bitmap by remember(packageName) { mutableStateOf(AppIconCache.get(packageName)) }
@@ -89,10 +89,10 @@ fun AppIcon(packageName: String, displayName: String, modifier: Modifier = Modif
     } else {
         Box(
             modifier = icon
-                .background(MaterialTheme.colorScheme.secondaryContainer),
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Text(displayName.take(1), fontSize = 20.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(displayName.take(1), fontSize = 20.sp, color = MiuixTheme.colorScheme.onSurface)
         }
     }
 }

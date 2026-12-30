@@ -54,6 +54,7 @@ class HookEntry {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         var foreground: java.lang.ref.WeakReference<Activity>? = null
         var retryScheduled = false
+        var uiResumeHookActive = false
         var startupReceiver: android.content.BroadcastReceiver? = null
         var startupReceiverContext: Context? = null
 
@@ -77,9 +78,10 @@ class HookEntry {
                 } else {
                     val resumed = foreground?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
                     TargetAdapterRegistry.forSpec(spec)?.onConfigurationReady(resumed ?: context, lpparam)
+                    uiResumeHookActive = spec.installUiHooks && !spec.ownsFloatingWindowHooks
                     installEnabledHooks(context, lpparam, spec)
                     resumed?.let { activity ->
-                        if (spec.installUiHooks && !spec.ownsFloatingWindowHooks) {
+                        if (uiResumeHookActive) {
                             HookCoordinator.onActivityResumed(activity, spec)
                         }
                     }
@@ -112,9 +114,12 @@ class HookEntry {
                 foreground = java.lang.ref.WeakReference(activity)
                 AppMasterSwitchReceiver.ensureRegistered(activity, spec.packageName)
                 if (!gate.isResolved) resolveStartup(activity)
-                else if (syncNativeLocale) {
-                    val appContext = activity.applicationContext
-                    HookConfigReader.requestConfigSync(appContext, spec.packageName) { applyVerified(appContext) }
+                else {
+                    if (syncNativeLocale) {
+                        val appContext = activity.applicationContext
+                        HookConfigReader.requestConfigSync(appContext, spec.packageName) { applyVerified(appContext) }
+                    }
+                    if (uiResumeHookActive) HookCoordinator.onActivityResumed(activity, spec)
                 }
             }
         })
@@ -151,6 +156,8 @@ class HookEntry {
                     context.registerReceiver(
                         receiver,
                         android.content.IntentFilter(io.github.offlineglass.config.ConfigContract.ACTION_CONFIG_RESPONSE),
+                        io.github.offlineglass.config.ConfigContract.CONFIG_SYNC_PERMISSION,
+                        null,
                         Context.RECEIVER_EXPORTED,
                     )
                     startupReceiver = receiver
@@ -169,13 +176,6 @@ class HookEntry {
         }
 
         val observeTouches = TargetAdapterRegistry.forSpec(spec)?.observeWindowTouches == true
-        XposedBridge.hookAllMethods(Activity::class.java, "onPostResume", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                val activity = param.thisObject as? Activity ?: return
-                if (!spec.covers(activity.packageName)) return
-                HookCoordinator.onActivityResumed(activity, spec)
-            }
-        })
         XposedBridge.hookAllMethods(Activity::class.java, "onWindowFocusChanged", object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val activity = param.thisObject as? Activity ?: return

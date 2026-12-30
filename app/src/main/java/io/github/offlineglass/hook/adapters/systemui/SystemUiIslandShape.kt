@@ -13,10 +13,10 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import io.github.libxposed.api.XposedInterface
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.setBottomBarSquircle
-import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 /** Paints the settled collapsed island without taking ownership of a native outline provider. */
@@ -26,7 +26,6 @@ internal object SystemUiIslandShape {
     private val backgrounds = WeakHashMap<View, Background>()
     @Volatile private var singleBackground: java.lang.ref.WeakReference<View>? = null
     @Volatile private var multipleBackgrounds = false
-    private val clippedDraws = IdentityHashMap<XC_MethodHook.MethodHookParam, Int>()
     private var childClipMethod: java.lang.reflect.Method? = null
     private var childClipHook: XC_MethodHook.Unhook? = null
     private var continuous = false
@@ -97,38 +96,44 @@ internal object SystemUiIslandShape {
         if (childClipHook != null) return
         val method = childClipMethod ?: return
         childClipHook = runCatching {
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!continuous) return
-                    val owner = p.thisObject
-                    if (!multipleBackgrounds && owner !== singleBackground?.get()) return
-                    if (Looper.myLooper() != Looper.getMainLooper()) return
-                    val layer = owner as? View ?: return
-                    val surface = backgrounds[layer] ?: return
-                    val child = p.args[1] as? View ?: return
-                    val binding = plugins[layer.javaClass.classLoader] ?: return
-                    val canvas = p.args[0] as? Canvas ?: return
+            val handle = XposedBridge.framework().hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (!continuous) return@intercept chain.proceed()
+                    val owner = chain.thisObject
+                    if (!multipleBackgrounds && owner !== singleBackground?.get()) return@intercept chain.proceed()
+                    if (Looper.myLooper() != Looper.getMainLooper()) return@intercept chain.proceed()
+                    val layer = owner as? View ?: return@intercept chain.proceed()
+                    val surface = backgrounds[layer] ?: return@intercept chain.proceed()
+                    val child = chain.getArg(1) as? View ?: return@intercept chain.proceed()
+                    val binding = plugins[layer.javaClass.classLoader] ?: return@intercept chain.proceed()
+                    val canvas = chain.getArg(0) as? Canvas ?: return@intercept chain.proceed()
+                    var save = -1
                     runCatching {
-                        if (!binding.isSettledCollapsed(child) || !binding.readBounds(layer, surface)) return
+                        if (!binding.isSettledCollapsed(child) || !binding.readBounds(layer, surface)) return@runCatching
                         val radius = binding.radius(layer)
-                        if (radius <= 0f) return
+                        if (radius <= 0f) return@runCatching
                         val path = surface.contentPath(radius)
-                        val save = canvas.save()
+                        val count = canvas.save()
                         try {
                             canvas.clipPath(path)
-                            clippedDraws[p] = save
+                            save = count
                         } catch (error: Throwable) {
-                            canvas.restoreToCount(save)
+                            canvas.restoreToCount(count)
                             throw error
                         }
                     }.onFailure { SystemUiGlass.diagnostic("island collapsed clip: ${it.javaClass.simpleName}") }
+                    if (save >= 0) {
+                        try {
+                            chain.proceed()
+                        } finally {
+                            canvas.restoreToCount(save)
+                        }
+                    } else {
+                        chain.proceed()
+                    }
                 }
-
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    val save = clippedDraws.remove(p) ?: return
-                    (p.args[0] as Canvas).restoreToCount(save)
-                }
-            })
+            XC_MethodHook.Unhook { handle.unhook() }
         }.onFailure {
             SystemUiGlass.diagnostic("island clip hook: ${it.javaClass.simpleName}")
         }.getOrNull()

@@ -7,6 +7,7 @@ import java.io.File
 /** Per-process evidence, independent of provider access and filtered device logs. */
 internal object ModernHookDiagnostics {
     fun report(context: Context) {
+        if (!io.github.offlineglass.BuildConfig.DEBUG) return
         runCatching {
             val framework = XposedBridge.framework()
             val settings = framework.getRemotePreferences("offline_glass")

@@ -106,13 +106,9 @@ import io.github.offlineglass.config.ManagerSettings
 import io.github.offlineglass.config.UiMode
 import io.github.offlineglass.targets.AppCatalog
 import io.github.offlineglass.targets.TargetSpec
-import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.ui.NavDisplay
 import io.github.offlineglass.ui.ManagerStyleCard as Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
 import io.github.offlineglass.ui.ManagerStyleSlider as Slider
@@ -150,9 +146,7 @@ fun MiuixManager(
     }
     var entryTargetKey by rememberSaveable { mutableStateOf<String?>(null) }
     val detailRoute = entryTargetKey?.removePrefix("${HyperOsApps.route}/")
-    val entryTargetKeyState = entryTargetKey
     val entryTarget = detailRoute?.let(HyperOsApps::targetForRoute)
-    val scrollBehavior = MiuixScrollBehavior()
     val surfaceColor = MiuixTheme.colorScheme.surface
     // Both liquid modes share the page. Only the bottom bar chooses a renderer.
     val scene = rememberManagerGlasmioScene(surfaceColor)
@@ -473,16 +467,6 @@ private fun MiuixAcknowledgementCard(title: String, summary: String, url: String
 }
 
 @Composable
-private fun MiuixMetricCard(title: String, value: String, modifier: Modifier) {
-    Card(modifier) {
-        Column(Modifier.padding(18.dp)) {
-            Text(value, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Text(title, fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
-    }
-}
-
-@Composable
 private fun MiuixApps(
     settings: ManagerSettings,
     padding: PaddingValues,
@@ -599,10 +583,7 @@ private fun MiuixAppList(
             .entries.toList()
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val surface = MiuixTheme.colorScheme.surface
-    val listBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
     Box(Modifier.fillMaxSize()) {
-    Box(Modifier.fillMaxSize().layerBackdrop(listBackdrop)) {
     MiuixList(PaddingValues(top = padding.calculateTopPadding(),
         bottom = padding.calculateBottomPadding()),
         state = listState) {
@@ -757,7 +738,6 @@ private fun MiuixAppList(
                 }
             }
         }
-    }
     }
     }
 }

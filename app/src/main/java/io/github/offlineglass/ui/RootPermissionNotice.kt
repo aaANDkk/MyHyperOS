@@ -26,14 +26,14 @@ private suspend fun rootStatus(): String? = withContext(Dispatchers.IO) {
     try {
         process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
-            "尚未确认 Root 授权。请在 Root 管理器中允许 LiquidTab，然后重新检测。"
+            "尚未确认 Root 授权。请在 Root 管理器中允许 MyHyperOS，然后重新检测。"
         } else {
             val output = process.inputStream.bufferedReader().use { it.readText() }
             if (process.exitValue() == 0 && Regex("\\buid=0\\b").containsMatchIn(output)) null
-            else "LiquidTab 尚未获得 Root 权限。请在 KernelSU、Magisk 等 Root 管理器中允许本模块，然后重新检测。"
+            else "MyHyperOS 尚未获得 Root 权限。请在 KernelSU、Magisk 等 Root 管理器中允许本模块，然后重新检测。"
         }
     } catch (_: Exception) {
-        "未能获得 Root 权限。请确认设备已 Root，并在 Root 管理器中允许 LiquidTab；普通设备无法仅通过授权启用 Root。"
+        "未能获得 Root 权限。请确认设备已 Root，并在 Root 管理器中允许 MyHyperOS；普通设备无法仅通过授权启用 Root。"
     } finally {
         process?.destroy()
     }
@@ -51,6 +51,7 @@ internal fun rememberRootPermissionNotice(): ManagerAlert? {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var active by remember { mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
     var denied by remember { mutableStateOf(false) }
+    var confirmed by remember { mutableStateOf(false) }
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
             val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
@@ -61,20 +62,22 @@ internal fun rememberRootPermissionNotice(): ManagerAlert? {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(attempt, active) {
-        if (!active) return@LaunchedEffect
-        do {
+        if (!active || (confirmed && attempt == 0)) return@LaunchedEffect
+        while (active) {
             checking = true
             val result = rootStatus()
             checking = false
             if (result == null) {
+                confirmed = true
                 denied = false
                 message = null
-            } else if (!denied || attempt > 0 && message != null) {
+                break
+            } else if (!denied || (attempt > 0 && message != null)) {
                 message = result
                 denied = true
             }
             delay(5000)
-        } while (active)
+        }
     }
     val body = message ?: return null
     return ManagerAlert("请授予 Root 权限", body, onDismiss = { message = null }, onConfirm = { attempt++ },

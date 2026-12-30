@@ -168,19 +168,6 @@ internal fun ManagerGroupHeading(title: String, standard: @Composable () -> Unit
 }
 
 @Composable
-internal fun SystemToolbarButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit) {
-    val scene = LocalDemoScene.current ?: return
-    DemoSurface {
-        GlasmioButton(onClick = onClick, backdrop = scene) {
-            androidx.compose.material3.Icon(icon, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(managerText(label), fontSize = 14.sp, maxLines = 1)
-        }
-    }
-}
-
-@Composable
 internal fun DemoSwitch(checked: Boolean, change: (Boolean) -> Unit, enabled: Boolean = true) {
     GlasmioSwitch(checked, change, enabled = enabled, onTintColor = LocalIosAccentColor.current ?: Color.Unspecified)
 }

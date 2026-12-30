@@ -277,30 +277,42 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
             })
         }
 
-        val stateChanged = object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (p.hasThrowable() || !connected || (miHome && bindings.isEmpty()) || SystemUiNativePathGlass.isWritingMode || !onMain()) return
-                val view = p.thisObject as View
-                safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
+        val fw = XposedBridge.framework()
+        val stateChanged = XposedInterface.Hooker { chain ->
+            val result = chain.proceed()
+            if (!connected || (miHome && bindings.isEmpty()) || SystemUiNativePathGlass.isWritingMode || !onMain()) {
+                return@Hooker result
             }
+            val view = chain.thisObject as View
+            safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
+            result
         }
         for (setter in setters) {
-            XposedBridge.hookMethod(setter, stateChanged)
+            fw.hook(setter).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(stateChanged)
         }
         runCatching {
             val glass = SystemUiMemberContract.unique(native, "setMiGlass", Void.TYPE, FloatArray::class.java)
-            XposedBridge.hookMethod(glass, stateChanged)
+            fw.hook(glass).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(stateChanged)
         }.onFailure { SystemUiGlass.diagnostic("fusion native glass hook: ${it.message}") }
 
         if (!miHome) {
-            XposedBridge.hookAllMethods(native, "dispatchAttachedToWindow", object : XC_MethodHook() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (!p.hasThrowable() && connected && onMain()) safe { considerMiLink(p.thisObject as View) }
-                }
-            })
+            for (method in native.declaredMethods) {
+                if (method.name != "dispatchAttachedToWindow") continue
+                fw.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (connected && onMain()) safe { considerMiLink(chain.thisObject as View) }
+                        result
+                    }
+            }
         }
-        XposedBridge.hookMethod(native.getMethod("setBackgroundDrawable", Drawable::class.java), stateChanged)
-        XposedBridge.hookMethod(native.getMethod("setOutlineProvider", ViewOutlineProvider::class.java), stateChanged)
+        fw.hook(native.getMethod("setBackgroundDrawable", Drawable::class.java))
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+            .intercept(stateChanged)
+        fw.hook(native.getMethod("setOutlineProvider", ViewOutlineProvider::class.java))
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+            .intercept(stateChanged)
 
         // Lightweight View.drawBackground hook with instant O(1) fast-path when untracked.
         val draw = SystemUiMemberContract.unique(native, "drawBackground", Void.TYPE, Canvas::class.java)
@@ -324,17 +336,19 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                 Boolean::class.javaPrimitiveType,
                 Outline::class.java,
             )
-            XposedBridge.hookMethod(publish, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (nodeBindings.isEmpty() || !onMain()) return
-                    val state = nodeBindings[p.thisObject] ?: return
-                    val settings = config?.takeIf { it.enabled && it.systemUiShadeContinuousCorners } ?: return
-                    val host = state.host.get() ?: return
-                    val source = p.args[0] as? Outline ?: return
-                    if (!source.getRect(state.rect) || state.rect.isEmpty) return
+            XposedBridge.framework().hook(publish)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (nodeBindings.isEmpty() || !onMain()) return@intercept chain.proceed()
+                    val state = nodeBindings[chain.thisObject] ?: return@intercept chain.proceed()
+                    val settings = config?.takeIf { it.enabled && it.systemUiShadeContinuousCorners }
+                        ?: return@intercept chain.proceed()
+                    val host = state.host.get() ?: return@intercept chain.proceed()
+                    val source = chain.getArg(0) as? Outline ?: return@intercept chain.proceed()
+                    if (!source.getRect(state.rect) || state.rect.isEmpty) return@intercept chain.proceed()
                     val radius = state.binding.scaledRadius.takeIf { it > 0f }
                         ?: (source.radius * (settings.systemUiShadeCornerPercent / 100f))
-                    if (!radius.isFinite() || radius <= 0f) return
+                    if (!radius.isFinite() || radius <= 0f) return@intercept chain.proceed()
                     val width = state.rect.width().toFloat()
                     val height = state.rect.height().toFloat()
                     val fitted = minOf(radius, minOf(width, height) * 0.5f)
@@ -360,9 +374,8 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                         state.output.setRoundRect(state.rect, fitted)
                     }
                     state.output.alpha = source.alpha
-                    p.args[0] = state.output
+                    chain.proceed(arrayOf(state.output))
                 }
-            })
         }.onFailure { SystemUiGlass.diagnostic("fusion outline hook: ${it.message}") }
     }
 
@@ -381,32 +394,34 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
 
         fun isTracked(v: View): Boolean = bindings.containsKey(v) || hostedWindows.containsKey(v)
 
-        XposedBridge.hookMethod(set6, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (replayingShadow || p.args[5] != true) return
-                val cfg = config ?: return
-                if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return
-                val v = p.thisObject as? View ?: return
-                if (isTracked(v)) p.args[5] = false
+        val fw = XposedBridge.framework()
+        fw.hook(set6)
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+            .intercept { chain ->
+                if (replayingShadow || chain.getArg(5) != true) return@intercept chain.proceed()
+                val cfg = config ?: return@intercept chain.proceed()
+                if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return@intercept chain.proceed()
+                val v = chain.thisObject as? View ?: return@intercept chain.proceed()
+                if (!isTracked(v)) return@intercept chain.proceed()
+                chain.proceed(arrayOf(chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), chain.getArg(4), false))
             }
-        })
         if (set5 != null) {
-            XposedBridge.hookMethod(set5, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (replayingShadow) return
-                    val cfg = config ?: return
-                    if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return
-                    val v = p.thisObject as? View ?: return
-                    if (!isTracked(v)) return
+            fw.hook(set5)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (replayingShadow) return@intercept chain.proceed()
+                    val cfg = config ?: return@intercept chain.proceed()
+                    if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return@intercept chain.proceed()
+                    val v = chain.thisObject as? View ?: return@intercept chain.proceed()
+                    if (!isTracked(v)) return@intercept chain.proceed()
                     replayingShadow = true
                     try {
-                        set6.invoke(v, p.args[0], p.args[1], p.args[2], p.args[3], p.args[4], false)
-                        p.result = null
+                        set6.invoke(v, chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), chain.getArg(4), false)
+                        null
                     } finally {
                         replayingShadow = false
                     }
                 }
-            })
         }
     }
 

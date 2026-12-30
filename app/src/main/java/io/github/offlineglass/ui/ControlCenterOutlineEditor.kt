@@ -233,6 +233,24 @@ internal fun ControlCenterOutlineEditor(
                         val glyphColor = if (isSelected) accent else onSurfaceVariant
                         val radiusPx = control.radiusAt(value.coerceIn(0f, control.maxPercent))
                         val isCustom = control.cornerOverride(overrides) != null
+                        val composePath = remember(control.width, control.height, radiusPx, control.slider, config.systemUiGlasmioCurve) {
+                            val w = control.width.toFloat()
+                            val h = control.height.toFloat()
+                            val path = if (config.systemUiGlasmioCurve && radiusPx > 0f) {
+                                SystemUiGlassCurve.contour(
+                                    w,
+                                    h,
+                                    radiusPx,
+                                    slider = control.slider,
+                                    glasmio = true,
+                                )
+                            } else {
+                                Path().apply {
+                                    addRoundRect(0f, 0f, w, h, radiusPx, radiusPx, Path.Direction.CW)
+                                }
+                            }
+                            path.asComposePath()
+                        }
 
                         Box(
                             Modifier
@@ -246,20 +264,6 @@ internal fun ControlCenterOutlineEditor(
                                 ) { selectedKey = if (selectedKey == control.key) null else control.key },
                         ) {
                             Canvas(Modifier.fillMaxSize()) {
-                                val path = if (config.systemUiGlasmioCurve && radiusPx > 0f) {
-                                    SystemUiGlassCurve.contour(
-                                        size.width,
-                                        size.height,
-                                        radiusPx,
-                                        slider = control.slider,
-                                        glasmio = true,
-                                    )
-                                } else {
-                                    Path().apply {
-                                        addRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, Path.Direction.CW)
-                                    }
-                                }
-                                val composePath = path.asComposePath()
                                 val fillAlpha = when {
                                     isSelected -> 0.16f
                                     isCustom -> 0.10f

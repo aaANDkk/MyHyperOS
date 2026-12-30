@@ -48,12 +48,13 @@ class SettingsProvider : ContentProvider() {
             }
             ConfigContract.METHOD_SPOTIFY_TABS -> {
                 val callers = context.packageManager.getPackagesForUid(android.os.Binder.getCallingUid()).orEmpty()
-                val accepted = "com.spotify.music" in callers && arg == "com.spotify.music" && extras != null
-                if (accepted) {
-                    val changed = extras!!.getInt("changed_mask") and 24
+                val bundle = extras
+                val accepted = "com.spotify.music" in callers && arg == "com.spotify.music" && bundle != null
+                if (accepted && bundle != null) {
+                    val changed = bundle.getInt("changed_mask") and 24
                     val current = LocalSettings.configFor(context, "com.spotify.music")
-                    val hidden = extras.getInt(ConfigContract.KEY_HIDDEN_MASK)
-                    val available = extras.getBoolean(ConfigContract.KEY_SPOTIFY_PREMIUM_AVAILABLE, true)
+                    val hidden = bundle.getInt(ConfigContract.KEY_HIDDEN_MASK)
+                    val available = bundle.getBoolean(ConfigContract.KEY_SPOTIFY_PREMIUM_AVAILABLE, true)
                     val next = current.copy(hiddenMask = (current.hiddenMask and changed.inv()) or (hidden and changed),
                         spotifyPremiumAvailable = available,
                         spotifyCreateCommand = current.spotifyCreateCommand && changed and 16 == 0)

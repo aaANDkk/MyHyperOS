@@ -104,7 +104,9 @@ object HookConfigReader {
             writtenStartupPreferenceStatus = startupPreferenceStatus
             val report = "time=${System.currentTimeMillis()} pid=${android.os.Process.myPid()} pkg=$packageName $startupPreferenceStatus\n"
             android.util.Log.i("LiquidTabStartup", report.trim())
-            runCatching { java.io.File(context.getExternalFilesDir(null), "startup_preferences_status.txt").writeText(report) }
+            if (io.github.offlineglass.BuildConfig.DEBUG) {
+                runCatching { java.io.File(context.getExternalFilesDir(null), "startup_preferences_status.txt").writeText(report) }
+            }
         }
         return startupSnapshot(packageName)
     }

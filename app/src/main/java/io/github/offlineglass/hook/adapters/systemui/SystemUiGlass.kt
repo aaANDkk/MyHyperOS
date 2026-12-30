@@ -1117,14 +1117,19 @@ internal object SystemUiGlass {
                     } finally { canvas.restoreToCount(save) }
                 } else chain.proceed()
             }
-        XposedBridge.hookAllMethods(View::class.java, "dispatchAttachedToWindow", object : XC_MethodHook() {
-            override fun afterHookedMethod(p: MethodHookParam) {
-                if (candidates.isEmpty()) return
-                val v = p.thisObject as? View ?: return
-                val role = candidates[v] ?: return
-                register(v, role.first, role.second)
-            }
-        })
+        for (method in View::class.java.declaredMethods) {
+            if (method.name != "dispatchAttachedToWindow") continue
+            XposedBridge.framework().hook(method)
+                .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (candidates.isEmpty()) return@intercept result
+                    val v = chain.thisObject as? View ?: return@intercept result
+                    val role = candidates[v] ?: return@intercept result
+                    register(v, role.first, role.second)
+                    result
+                }
+        }
     }
 
     private fun foreground(drawable: Drawable?): Drawable? =

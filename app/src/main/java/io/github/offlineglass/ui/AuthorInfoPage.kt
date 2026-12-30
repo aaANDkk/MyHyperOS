@@ -2,8 +2,6 @@ package io.github.offlineglass.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.MaterialTheme
 import io.github.offlineglass.ui.ManagerMaterialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -14,15 +12,6 @@ import io.github.offlineglass.R
 internal const val PROJECT_GITHUB_URL = "https://github.com/big-dictator/LiquidTab"
 internal const val XIAOMIHELPER_GITHUB_URL = "https://github.com/HowieHChen/XiaomiHelper"
 internal const val MYHYPEROS_GITHUB_URL = "https://github.com/aaANDkk/MyHyperOS"
-
-@Composable
-internal fun AuthorInfoPage(padding: PaddingValues) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(
-        start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp,
-        bottom = padding.calculateBottomPadding() + 20.dp)) {
-        item { AuthorInfoContent() }
-    }
-}
 
 @Composable
 internal fun AuthorInfoContent(miuix: Boolean = false) {

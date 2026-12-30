@@ -73,30 +73,32 @@ internal object SystemUiHeadsUp {
             View::class.java.getDeclaredMethod("setMiShadow", i, f, f, f, f, b).apply { isAccessible = true }
         }.getOrNull() ?: return
 
-        XposedBridge.hookMethod(set6, object : XC_MethodHook() {
-            override fun beforeHookedMethod(p: MethodHookParam) {
-                if (replayingRowShadow || p.args[5] != true || !row.isInstance(p.thisObject)) return
-                val cfg = SystemUiGlass.config ?: return
-                if (cfg.enabled && cfg.systemUiShadeContinuousCorners) {
-                    p.args[5] = false
+        val fw = XposedBridge.framework()
+        fw.hook(set6)
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+            .intercept { chain ->
+                if (replayingRowShadow || !row.isInstance(chain.thisObject) || chain.getArg(5) != true) {
+                    return@intercept chain.proceed()
                 }
+                val cfg = SystemUiGlass.config ?: return@intercept chain.proceed()
+                if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return@intercept chain.proceed()
+                chain.proceed(arrayOf(chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), chain.getArg(4), false))
             }
-        })
         if (set5 != null) {
-            XposedBridge.hookMethod(set5, object : XC_MethodHook() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (replayingRowShadow || !row.isInstance(p.thisObject)) return
-                    val cfg = SystemUiGlass.config ?: return
-                    if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return
+            fw.hook(set5)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (replayingRowShadow || !row.isInstance(chain.thisObject)) return@intercept chain.proceed()
+                    val cfg = SystemUiGlass.config ?: return@intercept chain.proceed()
+                    if (!cfg.enabled || !cfg.systemUiShadeContinuousCorners) return@intercept chain.proceed()
                     replayingRowShadow = true
                     try {
-                        set6.invoke(p.thisObject, p.args[0], p.args[1], p.args[2], p.args[3], p.args[4], false)
-                        p.result = null
+                        set6.invoke(chain.thisObject, chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), chain.getArg(4), false)
+                        null
                     } finally {
                         replayingRowShadow = false
                     }
                 }
-            })
         }
     }
 
