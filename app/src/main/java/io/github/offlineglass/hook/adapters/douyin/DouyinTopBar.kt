@@ -56,6 +56,59 @@ internal object DouyinTopBar {
     private val recoveryAt = WeakHashMap<View, Long>()
     private var installed = false
     private val sessions = WeakHashMap<View, WeakReference<Session>>()
+    private val guardedPagers = WeakHashMap<View, WeakReference<Session>>()
+    private val hookedPagerClasses = java.util.Collections.synchronizedSet(HashSet<String>())
+    private class PagerTouchState {
+        var downX = 0f
+        var downY = 0f
+        var blocked = false
+        var allowed = false
+    }
+    private val pagerTouchStates = WeakHashMap<View, PagerTouchState>()
+
+    private fun hookPagerClassHierarchy(pager: View) {
+        var type: Class<*>? = pager.javaClass
+        while (type != null && type != ViewGroup::class.java && type != View::class.java && type != Any::class.java) {
+            val name = type.name
+            if (hookedPagerClasses.add(name)) {
+                runCatching {
+                    val redirectHook = object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val view = param.thisObject as? View ?: return
+                            val session = guardedPagers[view]?.get() ?: return
+                            if (param.args.isEmpty() || param.args[0] !is Int) return
+                            val requested = param.args[0] as Int
+                            val redirected = session.redirectPagerTarget(requested)
+                            if (redirected != requested) param.args[0] = redirected
+                        }
+                    }
+                    if (type.declaredMethods.any { it.name == "setCurrentItemInternal" }) {
+                        XposedBridge.hookAllMethods(type, "setCurrentItemInternal", redirectHook)
+                    }
+                    if (type.declaredMethods.any { it.name == "setCurrentItem" }) {
+                        XposedBridge.hookAllMethods(type, "setCurrentItem", redirectHook)
+                    }
+                    val touchHook = object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val view = param.thisObject as? View ?: return
+                            val session = guardedPagers[view]?.get() ?: return
+                            val ev = param.args.firstOrNull() as? MotionEvent ?: return
+                            if (session.shouldBlockPagerTouch(view, ev)) {
+                                param.result = false
+                            }
+                        }
+                    }
+                    if (type.declaredMethods.any { it.name == "onInterceptTouchEvent" }) {
+                        XposedBridge.hookAllMethods(type, "onInterceptTouchEvent", touchHook)
+                    }
+                    if (type.declaredMethods.any { it.name == "onTouchEvent" }) {
+                        XposedBridge.hookAllMethods(type, "onTouchEvent", touchHook)
+                    }
+                }
+            }
+            type = type.superclass
+        }
+    }
 
     fun install(loader: ClassLoader) {
         if (installed) return
@@ -167,6 +220,11 @@ internal object DouyinTopBar {
         private var lastMeasuredScaledDensity = 0f
         private var lastDark: Boolean? = null
         private var lastTabVisualHash = 0
+        private var homePager = WeakReference<View>(null)
+        private var lastPagerScanAt = 0L
+        private var lastAllowedPosition = -1
+        private var lastRedirectAt = 0L
+        private val touchSlop = android.view.ViewConfiguration.get(row.context).scaledTouchSlop.toFloat()
         private val rowRect = Rect()
         private val contentPos = IntArray(2)
         private val rowPos = IntArray(2)
@@ -249,6 +307,18 @@ internal object DouyinTopBar {
                 bindingReady = false
                 reportBinding("pending=current-page id=${state.current} position=${state.currentPosition}")
                 return
+            }
+            bindHomePager(state, now)
+            val currentPos = state.currentPosition
+            if (fixedTabs.any { it.nativePosition == currentPos }) {
+                lastAllowedPosition = currentPos
+            } else if (lastAllowedPosition >= 0 && now - lastRedirectAt > 250L) {
+                val targetPos = redirectPagerTarget(currentPos)
+                val targetTab = fixedTabs.firstOrNull { it.nativePosition == targetPos }
+                if (targetTab != null) {
+                    lastRedirectAt = now
+                    row.post { click(targetTab.cell) }
+                }
             }
             selectTabs(now)
             if (!suppressed) suppress()
@@ -363,6 +433,8 @@ internal object DouyinTopBar {
                     used += match.id
                 }
             }
+            // Follow Douyin's exact native ViewPager order so visual left-to-right order matches swiping.
+            ordered.sortBy { it.nativePosition }
             if (ordered.size < 2) {
                 reportBinding("pending=required-tabs available=${resolvedTabs.map { "${it.id}:${it.text.text}" }}"); return false
             }
@@ -533,10 +605,109 @@ internal object DouyinTopBar {
             return usableRgb to alpha
         }
 
+        private fun bindHomePager(state: DouyinTopBarBinding.State, now: Long) {
+            val existing = homePager.get()
+            if (existing != null && existing.isAttachedToWindow) return
+            if (now - lastPagerScanAt < 800L || state.count < 2) return
+            lastPagerScanAt = now
+            val queue = ArrayDeque<Pair<View, Int>>()
+            queue.add(content to 0)
+            var visited = 0
+            while (queue.isNotEmpty() && visited++ < 320) {
+                val (view, depth) = queue.removeFirst()
+                if (view !is ViewGroup || view is GlassHostLayout || view is AdapterOwnedOverlay || !view.isShown) continue
+                val clsName = view.javaClass.name
+                val isCandidatePager = (clsName.contains("ViewPager") || clsName.contains("Pager")) &&
+                    !clsName.contains("Vertical") && !clsName.contains("Profile") && !clsName.contains("Horizon") &&
+                    view.width >= content.width * 0.9f && view.height >= content.height * 0.6f
+                if (isCandidatePager) {
+                    val matched = runCatching {
+                        val getAdapter = view.javaClass.getMethod("getAdapter")
+                        val adapter = getAdapter.invoke(view) ?: return@runCatching false
+                        val count = adapter.javaClass.getMethod("getCount").invoke(adapter) as? Int ?: return@runCatching false
+                        val current = view.javaClass.getMethod("getCurrentItem").invoke(view) as? Int ?: return@runCatching false
+                        count == state.count && current == state.currentPosition
+                    }.getOrDefault(false)
+                    if (matched) {
+                        homePager = WeakReference(view)
+                        guardedPagers[view] = WeakReference(this)
+                        hookPagerClassHierarchy(view)
+                        android.util.Log.i("OfflineGlassDouyin", "top bar guarded home pager=${view.javaClass.name} count=${state.count}")
+                        return
+                    }
+                }
+                if (depth < 14) {
+                    for (i in 0 until minOf(view.childCount, 24)) queue.add(view.getChildAt(i) to (depth + 1))
+                }
+            }
+        }
+
+        fun redirectPagerTarget(requested: Int): Int {
+            if (!active || fixedTabs.size < 2) return requested
+            val allowed = fixedTabs.map { it.nativePosition }
+            if (requested in allowed) return requested
+            val cur = selected?.nativePosition?.takeIf { it in allowed } ?: lastAllowedPosition
+            if (cur !in allowed) {
+                return allowed.minByOrNull { kotlin.math.abs(it - requested) } ?: requested
+            }
+            return when {
+                requested < cur -> allowed.lastOrNull { it < cur } ?: allowed.first()
+                requested > cur -> allowed.firstOrNull { it > cur } ?: allowed.last()
+                else -> cur
+            }
+        }
+
+        fun shouldBlockPagerTouch(pager: View, ev: MotionEvent): Boolean {
+            if (!active || fixedTabs.size < 2) return false
+            val touch = pagerTouchStates.getOrPut(pager) { PagerTouchState() }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touch.downX = ev.x
+                    touch.downY = ev.y
+                    touch.blocked = false
+                    touch.allowed = false
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (touch.blocked) return true
+                    if (touch.allowed) return false
+                    val dx = ev.x - touch.downX
+                    val dy = ev.y - touch.downY
+                    if (kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        val cur = selected?.nativePosition ?: lastAllowedPosition
+                        val minPos = fixedTabs.first().nativePosition
+                        val maxPos = fixedTabs.last().nativePosition
+                        if ((cur <= minPos && dx > 0f) || (cur >= maxPos && dx < 0f)) {
+                            touch.blocked = true
+                            return true
+                        } else {
+                            touch.allowed = true
+                        }
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasBlocked = touch.blocked
+                    touch.blocked = false
+                    touch.allowed = false
+                    return wasBlocked
+                }
+                else -> return touch.blocked
+            }
+        }
+
         fun draw(canvas: Canvas, frame: AdapterNavigationFrame, role: Int) {
             val d = frame.density
             val iconColor = if (frame.darkGlass) Color.WHITE else Color.rgb(22, 24, 35)
             iconPaint.color = iconColor; iconPaint.strokeWidth = 1.7f*d
+            if (frame.darkGlass) {
+                val shadow = Color.argb(110, 0, 0, 0)
+                iconPaint.setShadowLayer(2.2f * d, 0f, 0.8f * d, shadow)
+                labelPaint.setShadowLayer(2.2f * d, 0f, 0.8f * d, shadow)
+            } else {
+                iconPaint.clearShadowLayer()
+                labelPaint.clearShadowLayer()
+            }
             val cy = frame.height/2f
             fun glyph(kind: Int, cx: Float) {
                 val r = 7*d
@@ -570,6 +741,8 @@ internal object DouyinTopBar {
 
         fun stop() {
             stopped = true; active = false
+            homePager.get()?.let { guardedPagers.remove(it); pagerTouchStates.remove(it) }
+            homePager.clear()
             if (row.viewTreeObserver.isAlive) row.viewTreeObserver.removeOnPreDrawListener(this)
             restore()
             // Detach runs inside native child traversal: removal must be deferred.
@@ -609,10 +782,11 @@ internal object DouyinTopBar {
         }
 
         private class PanelAdapter(val state: PanelState) : TargetAdapter {
+            // Match the bottom bar's bright airy translucent frosted tone instead of heavy dark fill.
             override fun absoluteBarOpacity(config: GlassConfig): Float =
-                if (state.session.dark()) 0.44f else 0.78f
+                if (state.session.dark()) 0.22f else 0.76f
             override fun glassSurfaceFillColor(dark: Boolean, selectedIndex: Int, defaultColor: Int) =
-                if (dark) Color.rgb(20, 20, 24) else Color.rgb(245, 246, 250)
+                if (dark) Color.rgb(236, 240, 248) else Color.rgb(245, 247, 252)
             override val key = "douyin-top"
             override val ownsNavigationDrawing = true
             override val ownsNavigationTap = true
