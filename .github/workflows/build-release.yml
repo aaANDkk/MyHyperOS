@@ -68,7 +68,7 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee gradle-build.log
           STATUS=${PIPESTATUS[0]}
           if [ "$STATUS" -ne 0 ]; then
-            grep -E "^(e: |FAILURE:|> |.*: error:)" gradle-build.log | head -n 40 | while IFS= read -r line; do
+            grep -E "^(e: |FAILURE:|Caused by:|.*: error:)" gradle-build.log | head -n 10 | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi
