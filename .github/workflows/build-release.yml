@@ -113,7 +113,7 @@ jobs:
             - **管理器 UI 修复与项目清洁**：
               - 修复 `RootPermissionNotice` 已获取 Root 权限后仍每 5 秒无限轮询 `su -c id` 的问题，并修正残留旧品牌文案
               - `OfflineGlassTheme` 补齐与 Miuix 明暗同步的 `MaterialTheme`，消除暗色模式下 Material3 控件配色回退；`AppIcon` 延后解码遮罩并统一使用 Miuix 配色；`ControlCenterOutlineEditor` 缓存轮廓 `Path` 避免每帧分配；移除未消费的 `listBackdrop` 离屏记录层
-              - 清理 6 个已确认零引用的废弃 UI 文件与死函数，更新 `README.md` 与实际项目架构保持一致
+              - 清理 4 个已确认零引用的废弃 UI 文件与死函数，更新 `README.md` 与实际项目架构保持一致
 
             ### v1.7.2 更新内容
             - **修复控制中心音乐大卡退回正方形归位瞬间的液态玻璃跳变**：`media_player` 在退回交接（`alpha = 0` 与 `dispatchAttachedToWindow` 重新挂载）期间提前保持/同步 `PATH_MODE` 路径玻璃层，消除归位瞬间 `mode=1 → mode=3` 的 1 帧闪烁跳变
