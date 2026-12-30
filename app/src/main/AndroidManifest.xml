@@ -87,5 +87,13 @@
         <receiver
             android:name=".config.ConfigRequestReceiver"
             android:exported="true" />
+
+        <!-- Settings (UID 1000) may invoke this fixed LSPosed launch request; ordinary apps may not. -->
+        <activity
+            android:name="io.github.offlineglass.hook.settings.ManagerLaunchActivity"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

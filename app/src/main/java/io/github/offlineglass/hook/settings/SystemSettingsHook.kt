@@ -38,7 +38,6 @@ internal object SystemSettingsHook {
     private const val DRAWABLE_PREFIX_SKEUO = "qs_wujie_"
     private const val LSPOSED_ICON_NAME = "ic_lsposed"
     private const val LSPOSED_HEADER_ID = 0x4d484d0002L
-    private const val ENTRY_GROUP_MIDDLE = 0x4d484d + 3
     private const val LSPOSED_PKG = "org.lsposed.manager"
     private const val VECTOR_PKG = "org.matrix.vector.manager"
 
@@ -245,7 +244,8 @@ internal object SystemSettingsHook {
                 at.getMethod("currentApplication").invoke(null) as? Application
             }.getOrNull() ?: return null
             return runCatching {
-                ctx.createPackageContext(BuildConfig.APPLICATION_ID, 0).resources.also { cachedModRes = it }
+                ctx.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
+                    .resources.also { cachedModRes = it }
             }.onFailure {
                 XposedBridge.log("MyHyperOS SystemSettings module resources unavailable: ${it.message}")
             }.getOrNull()
@@ -389,6 +389,8 @@ internal object SystemSettingsHook {
                     if (id != LSPOSED_HEADER_ID) return
                     val iconView = runCatching { iconField.get(p.args.getOrNull(0)) as? ImageView }.getOrNull() ?: return
                     val drawable = loadModuleDrawable(iconView.resources, LSPOSED_ICON_NAME, iconView.context) ?: return
+                    iconView.imageTintList = null
+                    iconView.clearColorFilter()
                     iconView.setImageDrawable(drawable)
                 }
             })
@@ -414,44 +416,40 @@ internal object SystemSettingsHook {
     ) {
         val managerPkg = resolveManagerPackage()
         val title = if (managerPkg == VECTOR_PKG) "Vector" else "LSPosed"
-        val header = headerCls.getDeclaredConstructor().newInstance()
-        headerIdField.setLong(header, LSPOSED_HEADER_ID)
-        headerCls.getField("title").set(header, title)
-        headerCls.getField("titleRes").setInt(header, 0)
-        headerCls.getField("summary").set(header, "")
-        headerCls.getField("extras").set(header, Bundle())
-        runCatching { headerCls.getField("key").set(header, "myhyperos-entry-lsposed") }
-        headerCls.getField("groupId").setInt(header, ENTRY_GROUP_MIDDLE)
-        val fallbackIcon = context.resources.getIdentifier("ic_settings_24dp", "drawable", SETTINGS_PKG)
-        headerCls.getField("iconRes").setInt(
-            header,
-            if (fallbackIcon != 0) fallbackIcon else android.R.drawable.ic_menu_preferences,
-        )
-        headerCls.getField("intent").set(header, Intent(Intent.ACTION_MAIN).setPackage(managerPkg))
+        val deviceId = context.resources.getIdentifier("my_device", "id", SETTINGS_PKG)
+        if (deviceId == 0) return
 
-        val personalizeId = context.resources.getIdentifier("personalize_title", "id", SETTINGS_PKG)
-        val hyperAiId = context.resources.getIdentifier("xiao_mi_hyperos_ai", "id", SETTINGS_PKG)
-        var pos = -1
+        val groupField = headerCls.getField("groupId")
         for (i in headers.indices) {
             val item = headers[i] ?: continue
             val id = runCatching { headerIdField.getLong(item) }.getOrDefault(0L)
-            if (personalizeId != 0 && id == personalizeId.toLong()) {
-                pos = i
-                break
+            if (id != deviceId.toLong()) continue
+            val nativeGroup = runCatching { groupField.getInt(item) }.getOrDefault(-1)
+            if (nativeGroup < 0) return
+            var pos = i + 1
+            while (pos < headers.size) {
+                val next = headers[pos]
+                val nextGroup = if (next != null) runCatching { groupField.getInt(next) }.getOrDefault(-1) else -1
+                if (nextGroup != nativeGroup) break
+                pos++
             }
+            val header = headerCls.getDeclaredConstructor().newInstance()
+            headerIdField.setLong(header, LSPOSED_HEADER_ID)
+            headerCls.getField("title").set(header, title)
+            headerCls.getField("titleRes").setInt(header, 0)
+            headerCls.getField("summary").set(header, "")
+            headerCls.getField("extras").set(header, Bundle())
+            runCatching { headerCls.getField("key").set(header, "myhyperos-entry-lsposed") }
+            groupField.setInt(header, nativeGroup)
+            val fallbackIcon = context.resources.getIdentifier("ic_settings_24dp", "drawable", SETTINGS_PKG)
+            headerCls.getField("iconRes").setInt(
+                header,
+                if (fallbackIcon != 0) fallbackIcon else android.R.drawable.ic_menu_preferences,
+            )
+            headerCls.getField("intent").set(header, Intent(Intent.ACTION_MAIN).setPackage(managerPkg))
+            headers.add(pos, header)
+            return
         }
-        if (pos < 0 && hyperAiId != 0) {
-            for (i in headers.indices) {
-                val item = headers[i] ?: continue
-                val id = runCatching { headerIdField.getLong(item) }.getOrDefault(0L)
-                if (id == hyperAiId.toLong()) {
-                    pos = i + 1
-                    break
-                }
-            }
-        }
-        if (pos < 0) return
-        headers.add(pos, header)
     }
 
     private fun openFrameworkManager(context: Context, managerPkg: String) {
@@ -464,7 +462,21 @@ internal object SystemSettingsHook {
             }.getOrDefault(false)
             if (launched) return
         }
-        // Try official parasitic shortcut exposed by com.android.shell (matches HyperModifier).
+        // Matches HyperModifier's LsposedManagerLauncher: LSPosed uses a fixed root secret-code bridge.
+        if (managerPkg == LSPOSED_PKG) {
+            val request = Intent().setClassName(BuildConfig.APPLICATION_ID, ManagerLaunchActivity.CLASS_NAME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val launched = runCatching {
+                context.startActivity(request)
+                true
+            }.onFailure {
+                XposedBridge.log("MyHyperOS ManagerLaunchActivity failed: ${it.message}")
+            }.getOrDefault(false)
+            if (launched) return
+            Toast.makeText(context, "无法进入管理器启动页，请确认本模块已安装。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Vector: launch official shortcut exposed by com.android.shell (matches HyperModifier).
         runCatching {
             val launcher = context.getSystemService(LauncherApps::class.java) ?: return@runCatching false
             val query = LauncherApps.ShortcutQuery()
@@ -473,7 +485,7 @@ internal object SystemSettingsHook {
                     LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED_BY_ANY_LAUNCHER or
                         LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC,
                 )
-            val token = if (managerPkg == VECTOR_PKG) "vector" else "lsposed"
+            val token = "vector"
             val shortcuts = launcher.getShortcuts(query, Process.myUserHandle()) ?: return@runCatching false
             for (shortcut in shortcuts) {
                 if (!shortcut.isEnabled) continue
@@ -491,6 +503,6 @@ internal object SystemSettingsHook {
         }.onFailure {
             XposedBridge.log("MyHyperOS openFrameworkManager shortcut failed: ${it.message}")
         }
-        Toast.makeText(context, "无法打开管理器，请使用管理器自身入口或桌面快捷方式。", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "无法打开管理器，请使用框架自身的启动入口。", Toast.LENGTH_SHORT).show()
     }
 }
