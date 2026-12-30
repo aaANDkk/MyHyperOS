@@ -40,11 +40,55 @@ internal class DouyinNavigationState(context: Context) : AppNavigationState {
     private var outerRecordedWidth = 0
     private var outerRecordedHeight = 0
     private var outerRecordedSamplingBlocked = false
+    private var combinedRecordedVideoEpoch = Int.MIN_VALUE
+    private var combinedRecordedBackdrop: Bitmap? = null
+    private var combinedRecordedNav: Bitmap? = null
+    private var combinedRecordedSig = Long.MIN_VALUE
+    private var combinedRecordedWidth = 0
+    private var combinedRecordedHeight = 0
+    private var combinedRecordedDark = false
+    private var combinedRecordedBlocked = false
+    private var lastForcedCompositorAt = 0L
     private var chromeRoot = java.lang.ref.WeakReference<View>(null)
     override val blocksBackdropSampling: Boolean get() = pageController.shopPageActive
     // Only pump video backdrop frames on Home (0) and Friends (1) feed tabs; Messages (3) / Me (4) / Shop stay 0Hz idle!
     override fun needsContinuousHomeFrames(selectedIndex: Int): Boolean =
         (selectedIndex == 0 || selectedIndex == 1) && !blocksBackdropSampling && !pageController.grouponPageActive
+    // Pace live video backdrop re-recording to ~24Hz even during 120Hz long-press dragging, and 0Hz on static tabs.
+    override fun forceLiveBackdropFrame(selectedIndex: Int): Boolean {
+        if (!needsContinuousHomeFrames(selectedIndex)) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastForcedCompositorAt < 42L) return false
+        lastForcedCompositorAt = now
+        return true
+    }
+    override fun reuseCombinedIndicatorScene(surfaceActive: Boolean): Boolean = true
+    override val retainsIndicatorReturnLayers: Boolean = true
+    override fun combinedIndicatorSceneNeedsRecord(
+        backdrop: Bitmap?, navigation: Bitmap?, signature: Long,
+        width: Int, height: Int, dark: Boolean, hasDisplayList: Boolean,
+    ): Boolean = !hasDisplayList ||
+        combinedRecordedVideoEpoch != (videoSampler.snapshot()?.epoch ?: -1) ||
+        combinedRecordedBackdrop !== backdrop ||
+        combinedRecordedNav !== navigation ||
+        combinedRecordedSig != signature ||
+        combinedRecordedWidth != width ||
+        combinedRecordedHeight != height ||
+        combinedRecordedDark != dark ||
+        combinedRecordedBlocked != blocksBackdropSampling
+    override fun onCombinedIndicatorSceneRecorded(
+        backdrop: Bitmap?, navigation: Bitmap?, signature: Long,
+        width: Int, height: Int, dark: Boolean,
+    ) {
+        combinedRecordedVideoEpoch = videoSampler.snapshot()?.epoch ?: -1
+        combinedRecordedBackdrop = backdrop
+        combinedRecordedNav = navigation
+        combinedRecordedSig = signature
+        combinedRecordedWidth = width
+        combinedRecordedHeight = height
+        combinedRecordedDark = dark
+        combinedRecordedBlocked = blocksBackdropSampling
+    }
     override fun pauseBackdropWork(host: View): Boolean =
         (!host.isShown || host.alpha <= 0.001f) &&
             (commentSheetVisible(host.rootView) || pageController.profilePageActive() ||

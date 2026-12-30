@@ -537,8 +537,8 @@ internal object DouyinChatInsets {
                         originalPadding = parent.paddingBottom
                         appliedPadding = originalPadding
                         editorRef = WeakReference(input)
-                        glass = DouyinChatComposerGlass.bind(root, parent, previous, branch, row, center,
-                            singleLineHeight)
+                        // Keep stock native Douyin chat composer & header UI; only retain nav-bar inset clearance.
+                        glass = null
                         if (!ownsPage) observePage(input)
                         if (io.github.offlineglass.BuildConfig.DEBUG) {
                             android.util.Log.d("LiquidTab.DouyinChat", "bound chat footer, glass=${glass != null}")
@@ -602,31 +602,7 @@ internal object DouyinChatInsets {
                 restoreAppearance()
                 return true
             }
-            if (settings.liquidGlassEnabled && glass?.isValid() != true && now >= nextDiscovery) {
-                discover()
-                if (glass == null) nextDiscovery = now + 750L
-            }
-            if (settings.liquidGlassEnabled && glass?.isValid() == true) {
-                val ime = insets.isVisible(WindowInsets.Type.ime())
-                if (!ime) restore()
-                val layer = checkNotNull(glass)
-                val edge = layer.update(settings, insets, ime)
-                if (ime && layer.isMounted) updateKeyboardClearance(column, layer, insets)
-                if (heldPage != null) {
-                    settleInitialDraw(layer.initialGeometryReady(edge, settings.douyinTopBar))
-                    if (heldPage != null) return true
-                }
-                // The native chat reapplies its system UI flags after opening.
-                // Reassert only the navigation layout when that flag was lost.
-                if (drawsToBottom != edge ||
-                    (edge && root.systemUiVisibility and View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION == 0)) {
-                    drawsToBottom = edge
-                    GlassInstaller.setNavigationBarImmersion(activity, edge)
-                }
-                if (edge) applyAppearance(Color.TRANSPARENT, layer.isLight()) else restoreAppearance()
-                if (edge) prepareMessageList()
-                if (layer.isMounted) return true
-            } else if (glass?.isMounted == true || drawsToBottom) {
+            if (glass?.isMounted == true || drawsToBottom) {
                 if (heldPage == null || !settings.liquidGlassEnabled) releaseGlass()
             }
             settleInitialDraw(false)

@@ -206,6 +206,7 @@ internal object DouyinTopBar {
         private var touchAt = 0L
         private var touching = false
         private var selected: Tab? = null
+        private var displaySelected: Tab? = null
         private var left: View? = null
         private var right: View? = null
         private val hosts = ArrayList<GlassHostLayout>()
@@ -220,6 +221,26 @@ internal object DouyinTopBar {
         private var lastMeasuredScaledDensity = 0f
         private var lastDark: Boolean? = null
         private var lastTabVisualHash = 0
+        private var cachedDetailTexAt = 0L
+        private var cachedDetailTexRef = WeakReference<android.view.TextureView>(null)
+        internal fun sharedDetailTexture(): android.view.TextureView? {
+            val now = SystemClock.uptimeMillis()
+            if (now - cachedDetailTexAt < 150L) {
+                val cached = cachedDetailTexRef.get()
+                if (cached == null || (cached.isAttachedToWindow && cached.isShown && cached.isAvailable)) return cached
+            }
+            val next = hosts.firstOrNull()?.let(DouyinPlayerTextureHooks::detailTexture)
+            cachedDetailTexAt = now
+            cachedDetailTexRef = WeakReference(next)
+            return next
+        }
+        internal fun sharedVideoBackdrop() =
+            bottomHosts[row.rootView]?.get()?.appNavigationState?.videoBackdrop()
+        internal fun needsLiveVideoFrames(): Boolean {
+            if (!active) return false
+            val id = displaySelected?.id ?: selected?.id ?: return false
+            return id != "homepage_mall" && id != "homepage_groupon"
+        }
         private var homePager = WeakReference<View>(null)
         private var lastPagerScanAt = 0L
         private var lastAllowedPosition = -1
@@ -310,12 +331,18 @@ internal object DouyinTopBar {
             }
             bindHomePager(state, now)
             val currentPos = state.currentPosition
-            if (fixedTabs.any { it.nativePosition == currentPos }) {
+            val matchedFixed = fixedTabs.firstOrNull { it.nativePosition == currentPos }
+            if (matchedFixed != null) {
                 lastAllowedPosition = currentPos
-            } else if (lastAllowedPosition >= 0 && now - lastRedirectAt > 250L) {
-                val targetPos = redirectPagerTarget(currentPos)
-                val targetTab = fixedTabs.firstOrNull { it.nativePosition == targetPos }
-                if (targetTab != null) {
+                displaySelected = matchedFixed
+            } else {
+                // Keep visual selection pinned directly to the resolved allowed target
+                // so the top pill never drops to -1 (which clamps to slot 0 / Groupon and flashes).
+                val targetPos = if (lastAllowedPosition >= 0) redirectPagerTarget(currentPos)
+                    else fixedTabs.minByOrNull { kotlin.math.abs(it.nativePosition - currentPos) }?.nativePosition ?: currentPos
+                val targetTab = fixedTabs.firstOrNull { it.nativePosition == targetPos } ?: fixedTabs.last()
+                displaySelected = targetTab
+                if (lastAllowedPosition >= 0 && now - lastRedirectAt > 200L) {
                     lastRedirectAt = now
                     row.post { click(targetTab.cell) }
                 }
@@ -456,14 +483,14 @@ internal object DouyinTopBar {
 
         private fun selectTabs(now: Long) {
             // Discovery replaces Tab objects even when IDs survive a rebind.
-            val current = requireNotNull(selected)
+            val current = displaySelected ?: fixedTabs.firstOrNull() ?: return
             if (projectedTab === current && shown == fixedTabs) return
             val changed = motion.target(fixedTabs.map { it.id }, current.id, now)
             if (changed) visual = motion.frame(now)
             shown = motion.visible().map { id -> fixedTabs.single { it.id == id } }
             channelTitles = shown.map { captions[it.id] ?: it.text.text.toString() }
             projectedTab = current
-            if (changed) reportBinding("ready native=${tabs.map { it.id to it.nativePosition }} current=${selected?.id} shown=${shown.map { it.id }}")
+            if (changed) reportBinding("ready native=${tabs.map { it.id to it.nativePosition }} current=${current.id} shown=${shown.map { it.id }}")
             hosts.getOrNull(1)?.let { host ->
                 val description = "频道：${shown.joinToString("、") { it.text.text }}"
                 if (host.contentDescription != description) host.contentDescription = description
@@ -557,11 +584,13 @@ internal object DouyinTopBar {
             v.layoutParams = p
         }
 
-        fun dark(): Boolean = (selected ?: shown.firstOrNull() ?: tabs.firstOrNull())?.text?.currentTextColor?.let {
+        fun dark(): Boolean = (displaySelected ?: selected ?: shown.firstOrNull() ?: tabs.firstOrNull())?.text?.currentTextColor?.let {
             Color.red(it)*.299f + Color.green(it)*.587f + Color.blue(it)*.114f > 140f
         } ?: true
 
-        fun selectedIndex(): Int = shown.indexOfFirst { it.cell === selected?.cell }
+        fun selectedIndex(): Int =
+            shown.indexOfFirst { it.id == (displaySelected?.id ?: selected?.id) }
+                .takeIf { it >= 0 } ?: shown.lastIndex.coerceAtLeast(0)
 
         fun indicatorGeometry(): Pair<Float, Float>? {
             val host = hosts.getOrNull(1) ?: return null
@@ -700,14 +729,8 @@ internal object DouyinTopBar {
             val d = frame.density
             val iconColor = if (frame.darkGlass) Color.WHITE else Color.rgb(22, 24, 35)
             iconPaint.color = iconColor; iconPaint.strokeWidth = 1.7f*d
-            if (frame.darkGlass) {
-                val shadow = Color.argb(110, 0, 0, 0)
-                iconPaint.setShadowLayer(2.2f * d, 0f, 0.8f * d, shadow)
-                labelPaint.setShadowLayer(2.2f * d, 0f, 0.8f * d, shadow)
-            } else {
-                iconPaint.clearShadowLayer()
-                labelPaint.clearShadowLayer()
-            }
+            iconPaint.clearShadowLayer()
+            labelPaint.clearShadowLayer()
             val cy = frame.height/2f
             fun glyph(kind: Int, cx: Float) {
                 val r = 7*d
@@ -719,10 +742,11 @@ internal object DouyinTopBar {
             if (role != 1) { glyph(if (role == 0) 0 else 2, frame.width/2f); return }
             val available = (frame.width-8*d).coerceAtLeast(1f)
             fun projected(f: Float) = channelSizing?.fraction(f) ?: f
+            val activeId = displaySelected?.id ?: selected?.id
             visual.points().forEach { point ->
                 if (point.alpha() <= .001f) return@forEach
                 val tab = shown.firstOrNull { it.id == point.id() } ?: tabs.firstOrNull { it.id == point.id() }
-                val isSelected = point.id() == selected?.id
+                val isSelected = point.id() == activeId
                 val (rgb, baseAlpha) = resolveTabTextStyle(tab, isSelected, frame.darkGlass)
                 labelPaint.color = rgb
                 labelPaint.alpha = (baseAlpha * point.alpha()).roundToInt().coerceIn(0, 255)
@@ -758,7 +782,18 @@ internal object DouyinTopBar {
             override val allowsSoftwareBackdropCapture = false
             override val backdropSceneViewsAreDescendants = true
             override fun resolveBackdropScene(host: View): View = session.content
-            override fun backdropSceneViews(content: ViewGroup, hostIndex: Int): List<View> = emptyList()
+            private val sceneViewsScratch = ArrayList<View>(8)
+            override fun backdropSceneViews(content: ViewGroup, hostIndex: Int): List<View> {
+                sceneViewsScratch.clear()
+                for (i in 0 until session.content.childCount) {
+                    val v = session.content.getChildAt(i)
+                    if (v !is GlassHostLayout && v !is AdapterOwnedOverlay &&
+                        v.visibility == View.VISIBLE && v.alpha > .001f && v.width > 0 && v.height > 0) sceneViewsScratch += v
+                }
+                return sceneViewsScratch
+            }
+            // Share the bottom bar's single video sampler snapshot (ZERO duplicate PixelCopy readback).
+            override fun videoBackdrop() = session.sharedVideoBackdrop()
             override fun forceDarkMode(selectedIndex: Int) = session.dark()
             // Shares the homepage window with the bottom bar. Returning false
             // restores the old inset every pre-draw and fights that bar's
@@ -770,23 +805,42 @@ internal object DouyinTopBar {
             override fun suppressRedrawnSource() = false
             override fun resolveSelectedIndex(source: ViewGroup?, slotCount: Int) = if (role == 1) session.selectedIndex() else 0
             override fun hostPageAllowsNavigation(host: GlassHostLayout, root: View?) = session.active && (role != 2 || !session.hideTopSearch)
-            override fun pauseBackdropWork(host: View) = true
+            override fun pauseBackdropWork(host: View) = !session.active || (role == 2 && session.hideTopSearch)
             override fun drawsNavigationContent() = true
             override fun allowsHostTouch() = true
             override fun performTap(host: View, source: ViewGroup?, index: Int, slotCount: Int) = session.tap(role, index)
             override fun draw(canvas: Canvas, frame: AdapterNavigationFrame) = session.draw(canvas, frame, role)
-            override fun forceLiveBackdropFrame(selectedIndex: Int) = false
+            override fun needsContinuousHomeFrames(selectedIndex: Int): Boolean =
+                session.needsLiveVideoFrames() && (role != 2 || !session.hideTopSearch)
+            private var lastForcedCompositorAt = 0L
+            override fun forceLiveBackdropFrame(selectedIndex: Int): Boolean {
+                if (!needsContinuousHomeFrames(selectedIndex)) return false
+                val now = SystemClock.uptimeMillis()
+                if (now - lastForcedCompositorAt < 42L) return false
+                lastForcedCompositorAt = now
+                return true
+            }
+            override fun reuseCombinedIndicatorScene(surfaceActive: Boolean): Boolean = true
+            override val retainsIndicatorReturnLayers: Boolean = true
+            private var live = false
+            private var videoEpoch = Int.MIN_VALUE
+            private var texture = WeakReference<android.view.TextureView>(null)
             override fun outerBackdropNeedsRecord(backdrop: Bitmap?, width: Int, height: Int, hasDisplayList: Boolean): Boolean =
-                !hasDisplayList
-            override fun onOuterBackdropRecorded(backdrop: Bitmap?, width: Int, height: Int) = Unit
+                !hasDisplayList || videoEpoch != (videoBackdrop()?.epoch ?: -1) ||
+                    live != session.hosts.getOrNull(role)?.liveBackdropActiveForAdapter ||
+                    texture.get() !== session.sharedDetailTexture()
+            override fun onOuterBackdropRecorded(backdrop: Bitmap?, width: Int, height: Int) {
+                live = session.hosts.getOrNull(role)?.liveBackdropActiveForAdapter == true
+                videoEpoch = videoBackdrop()?.epoch ?: -1
+                texture = WeakReference(session.sharedDetailTexture())
+            }
         }
 
         private class PanelAdapter(val state: PanelState) : TargetAdapter {
-            // Match the bottom bar's bright airy translucent frosted tone instead of heavy dark fill.
-            override fun absoluteBarOpacity(config: GlassConfig): Float =
-                if (state.session.dark()) 0.22f else 0.76f
+            override val usesShortVideoTint = true
+            override fun surfaceOpacityScale(config: GlassConfig) = config.shortVideoBarOpacity
             override fun glassSurfaceFillColor(dark: Boolean, selectedIndex: Int, defaultColor: Int) =
-                if (dark) Color.rgb(236, 240, 248) else Color.rgb(245, 247, 252)
+                DouyinAdapter.glassSurfaceFillColor(dark, 0, defaultColor)
             override val key = "douyin-top"
             override val ownsNavigationDrawing = true
             override val ownsNavigationTap = true
@@ -798,12 +852,13 @@ internal object DouyinTopBar {
             override val keepNavigationSourceVisible = true
             override val preserveNativeSourceMetrics = true
             override val managesNativeTabVisibility = true
-            override val hasPerFrameScene = false
+            override val hasPerFrameScene = true
             override val continuousFramePump = false
-            override val continuousFramePumpIntervalMs = 0L
+            override val continuousFramePumpIntervalMs = 42L
+            override val requestedFrameRateMax = 60f
             override val skipBackdropStableDelay = true
             override val forceCompositorFrames = false
-            override val allowRenderNodeRefresh = false
+            override val allowRenderNodeRefresh = true
             override val panelHighlightFollowsAllThemes = true
             override fun createNavigationState(context: Context): AppNavigationState = state
             private val material = TopBarMaterialPolicy(
@@ -812,12 +867,7 @@ internal object DouyinTopBar {
                 accentColor = null,
             )
             override val menuCornerPercent get() = material.menuCornerPercent
-            override fun normalizeConfig(config: GlassConfig) = material.apply(config).copy(
-                solidBarEnabled = true,
-                liquidGlassEnabled = false,
-                backdropCapture = false,
-                blurRadius = 0f,
-            )
+            override fun normalizeConfig(config: GlassConfig) = material.apply(config)
             override val indicatorInteractionPolicy get() = material.indicatorInteractionPolicy
         }
     }

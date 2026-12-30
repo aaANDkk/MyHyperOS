@@ -63,6 +63,8 @@ internal object DouyinAdapter : TargetAdapter {
         DouyinPlayerTextureHooks.install(lpparam)
     }
     override val key = "douyin"
+    // Dispatch first cold tap to Messages/Me immediately without waiting 500-900ms for pill settle.
+    override fun isFirstVisitPage(source: ViewGroup, index: Int, slots: Int): Boolean = false
     // The two artwork passes draw only bundled icons and paths. Badges and
     // video are independent of the tab display lists.
     override val staticGlasmioArtwork = true
@@ -99,13 +101,15 @@ internal object DouyinAdapter : TargetAdapter {
     override val foregroundMaskInsetDp = 0f
     override val panelHighlightFollowsAllThemes = true
     override val requestedFrameRateMax = 60f
-    // Gated per-tab in DouyinNavigationState.needsContinuousHomeFrames (0Hz on static tabs, 30Hz on feed).
+    // Gated per-tab in DouyinNavigationState.needsContinuousHomeFrames (0Hz on static tabs, ~24Hz on feed).
     override val continuousFramePump = false
-    override val continuousFramePumpIntervalMs = 33L
+    override val continuousFramePumpIntervalMs = 42L
     override val opticalIconBandScale = 1.5f
     override val secondaryBlurScale = 0.72f
     override val skipBackdropStableDelay = true
-    override val forceCompositorFrames = true
+    // Delegated to DouyinNavigationState.forceLiveBackdropFrame (0Hz on static tabs, 24Hz paced on video)
+    // so 120Hz long-press dragging never re-records the full backdrop scene every drag frame.
+    override val forceCompositorFrames = false
     override val restingOpticalMix = 0.86f
     override val hasPerFrameScene = true
     override val updatesSceneDuringTapTransition = true

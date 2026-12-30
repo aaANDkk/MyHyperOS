@@ -428,7 +428,7 @@ internal class DouyinVideoSampler(
             return
         }
 
-        val surfaceLocation = IntArray(2).also(surfaceView::getLocationInWindow)
+        val surfaceLocation = surfaceLocScratch.also(surfaceView::getLocationInWindow)
 
         if (lastDouyinVideoSurfaceDiag != surfaceView) {
 
@@ -745,8 +745,8 @@ internal class DouyinVideoSampler(
     private fun douyinVideoDiag(message: String) = log(message)
 
     private companion object {
-        const val DOUYIN_VIDEO_COPY_INTERVAL_MS = 33L
-        const val DOUYIN_VIDEO_CAPTURE_SCALE = 0.5f
+        const val DOUYIN_VIDEO_COPY_INTERVAL_MS = 42L
+        const val DOUYIN_VIDEO_CAPTURE_SCALE = 0.35f
         const val DOUYIN_VIDEO_COPY_TIMEOUT_MS = 250L
         const val DOUYIN_VIDEO_FIND_INTERVAL_MS = 600L
         const val DOUYIN_VIDEO_PROBE_MAX = 4
