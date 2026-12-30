@@ -49,6 +49,7 @@ internal object SystemUiBlur {
     // Keep the native request, including the transient notification window's initial scale,
     // so config changes can be replayed without accumulating scale or restarting SystemUI.
     private val nativeScales = WeakHashMap<View, Float>()
+    private val appliedScales = WeakHashMap<View, Float>()
     private class MirrorRadius(val setter: Method, val radii: IntArray)
     private val mirrorRadii = WeakHashMap<View, MirrorRadius?>()
     private var scaleSetter: Method? = null
@@ -165,7 +166,13 @@ internal object SystemUiBlur {
                     val modal = if (modalInputs.isEmpty()) null else modalInputs[view]
                     val requested = modal?.input?.scale(original, modal.initialScale) ?: original
                     val percent = scalePercent(config)
-                    if (modal != null || percent != 100) p.args[0] = requested * (percent / 100f)
+                    val target = if (modal != null || percent != 100) requested * (percent / 100f) else original
+                    if (percent == 0 && modal == null && target == 0f && appliedScales[view] == 0f) {
+                        p.result = null
+                        return
+                    }
+                    if (modal != null || percent != 100) p.args[0] = target
+                    appliedScales[view] = target
                 }
             })
             scaleSetter = setter
@@ -278,6 +285,7 @@ internal object SystemUiBlur {
     fun endNotificationModal(root: View) {
         if (modalInputs.remove(root) == null) return
         root.removeOnAttachStateChangeListener(modalDetach)
+        appliedScales.remove(root)
         val raw = nativeScales.remove(root) ?: return
         runCatching { scaleSetter?.invoke(root, raw) }
             .onFailure { SystemUiGlass.diagnostic("modal scale restore: ${it.message}") }
@@ -292,6 +300,7 @@ internal object SystemUiBlur {
 
     fun refreshScale() {
         val setter = scaleSetter ?: return
+        appliedScales.clear()
         for ((view, native) in nativeScales.toMap()) {
             runCatching { setter.invoke(view, native) }
                 .onFailure { SystemUiGlass.diagnostic("shade background scale refresh: ${it.message}") }

@@ -245,7 +245,17 @@ internal class DouyinChatHeader private constructor(
             override val managesNativeTabVisibility = true
             override val skipBackdropStableDelay = true
             override val panelHighlightFollowsAllThemes = true
-            override fun normalizeConfig(config: GlassConfig) = config.copy(detachedPublish = false, hiddenMask = 0)
+            override fun absoluteBarOpacity(config: GlassConfig): Float = 0.78f
+            override fun glassSurfaceFillColor(dark: Boolean, selectedIndex: Int, defaultColor: Int) =
+                if (dark) android.graphics.Color.rgb(28, 28, 32) else android.graphics.Color.rgb(246, 246, 250)
+            override fun normalizeConfig(config: GlassConfig) = config.copy(
+                detachedPublish = false,
+                hiddenMask = 0,
+                solidBarEnabled = true,
+                liquidGlassEnabled = false,
+                backdropCapture = false,
+                blurRadius = 0f,
+            )
             override fun createNavigationState(context: android.content.Context) = state
         }
         return GlassHostLayout(header.context, config, 1, nativeSelectionReliable = false,

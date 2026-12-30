@@ -188,21 +188,26 @@ internal object DouyinDetailCommentGlass {
         override val keepNavigationSourceVisible = true
         override val preserveNativeSourceMetrics = true
         override val managesNativeTabVisibility = true
-        override val hasPerFrameScene = true
-        override val continuousFramePump = true
-        override val continuousFramePumpIntervalMs = 33L
-        override val requestedFrameRateMax = 60f
+        override val hasPerFrameScene = false
+        override val continuousFramePump = false
+        override val continuousFramePumpIntervalMs = 0L
         override val skipBackdropStableDelay = true
-        override val forceCompositorFrames = true
-        // Replay the selected native page branches as GPU scene input.
-        override val allowRenderNodeRefresh = true
+        override val forceCompositorFrames = false
+        override val allowRenderNodeRefresh = false
         override val panelHighlightFollowsAllThemes = true
-        override fun normalizeConfig(config: GlassConfig) = config.copy(detachedPublish = false, hiddenMask = 0,
+        override fun absoluteBarOpacity(config: GlassConfig): Float =
+            if (clearTint) 0.36f else 0.52f
+        override fun normalizeConfig(config: GlassConfig) = config.copy(
+            detachedPublish = false,
+            hiddenMask = 0,
             themeMode = GlassConfig.THEME_DARK,
-            lightAlpha = if (clearTint) 0f else config.lightAlpha,
-            darkAlpha = if (clearTint) 0f else config.darkAlpha)
+            solidBarEnabled = true,
+            liquidGlassEnabled = false,
+            backdropCapture = false,
+            blurRadius = 0f,
+        )
         override fun glassSurfaceFillColor(dark: Boolean, selectedIndex: Int, defaultColor: Int) =
-            if (clearTint) Color.TRANSPARENT else defaultColor
+            Color.rgb(22, 22, 26)
         override fun createNavigationState(context: Context): AppNavigationState = state
     }
 
@@ -434,7 +439,6 @@ internal object DouyinDetailCommentGlass {
         private val mediaFits = WeakHashMap<TextureView, MediaFit>()
         private var written = false
         private var stopped = false
-        private val sampler = DouyinVideoSampler(activity) {}
         private val edge = io.github.offlineglass.hook.VideoWindowEdge(activity.window)
 
         fun start(): Boolean {
@@ -469,11 +473,8 @@ internal object DouyinDetailCommentGlass {
         override fun drawsNavigationContent() = false
         override fun forceDarkMode(selectedIndex: Int) = true
         override fun resolveSelectedIndex(source: ViewGroup?, slotCount: Int) = 0
-        override fun requestVideoBackdrop(host: View, pageAllowed: Boolean) = sampler.request(host, pageAllowed, false)
-        override fun videoBackdrop() = sampler.snapshot()
         override fun allowsHostTouch() = false
-        override fun pauseBackdropWork(host: View) = !root.isShown
-        override fun onHostDetached() { sampler.dispose() }
+        override fun pauseBackdropWork(host: View) = true
 
         private fun clear(view: View) {
             if (!backgrounds.containsKey(view)) backgrounds[view] = view.background
@@ -648,7 +649,6 @@ internal object DouyinDetailCommentGlass {
             retire(panel)
             panel = null
             edge.release()
-            sampler.dispose()
             backgrounds.forEach { (v, bg) -> if (v.background == null) v.background = bg }
             clips.forEach { (v, clip) -> v.clipChildren = clip.children; v.clipToPadding = clip.padding; v.clipToOutline = clip.outline }
             pageClips.forEach { (v, saved) ->

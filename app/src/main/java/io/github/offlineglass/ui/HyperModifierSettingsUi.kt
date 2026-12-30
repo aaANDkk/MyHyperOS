@@ -357,11 +357,11 @@ internal fun SystemUiBlurAndHeaderSection(
             ) { save(config.copy(systemUiShadeBackgroundScaleEnabled = it)) }
             if (config.systemUiShadeBackgroundScaleEnabled) {
                 HmSlider(
-                    title = "背景缩放程度\n100% 为系统原生",
+                    title = "背景缩放程度\n0% 完全关闭缩放（零开销）· 100% 系统原生",
                     value = config.systemUiShadeBackgroundScalePercent.toFloat(),
                     range = 0f..200f,
                     suffix = "%",
-                    detents = listOf(SliderDetent(100f, "100%")),
+                    detents = listOf(SliderDetent(0f, "关闭"), SliderDetent(100f, "100%")),
                 ) { save(config.copy(systemUiShadeBackgroundScalePercent = it.toInt())) }
             }
             HmSwitchItem(
