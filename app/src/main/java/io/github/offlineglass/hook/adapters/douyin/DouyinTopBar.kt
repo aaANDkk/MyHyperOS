@@ -63,6 +63,7 @@ internal object DouyinTopBar {
         var downY = 0f
         var blocked = false
         var allowed = false
+        var pendingJumpPos = -1
     }
     private val pagerTouchStates = WeakHashMap<View, PagerTouchState>()
 
@@ -79,7 +80,11 @@ internal object DouyinTopBar {
                             if (param.args.isEmpty() || param.args[0] !is Int) return
                             val requested = param.args[0] as Int
                             val redirected = session.redirectPagerTarget(requested)
-                            if (redirected != requested) param.args[0] = redirected
+                            if (redirected != requested) {
+                                param.args[0] = redirected
+                                // Disable smoothScroll when skipping over hidden pages so intermediate videos never flash.
+                                if (param.args.size >= 2 && param.args[1] is Boolean) param.args[1] = false
+                            }
                         }
                     }
                     if (type.declaredMethods.any { it.name == "setCurrentItemInternal" }) {
@@ -344,7 +349,7 @@ internal object DouyinTopBar {
                 displaySelected = targetTab
                 if (lastAllowedPosition >= 0 && now - lastRedirectAt > 200L) {
                     lastRedirectAt = now
-                    row.post { click(targetTab.cell) }
+                    row.post { jumpDirectlyTo(targetPos) }
                 }
             }
             selectTabs(now)
@@ -686,6 +691,20 @@ internal object DouyinTopBar {
             }
         }
 
+        private fun jumpDirectlyTo(targetPos: Int) {
+            val targetTab = fixedTabs.firstOrNull { it.nativePosition == targetPos } ?: return
+            displaySelected = targetTab
+            lastAllowedPosition = targetPos
+            // Jump instantly without smoothScroll across hidden intermediate pages, then sync native tab state.
+            homePager.get()?.let { pager ->
+                runCatching {
+                    pager.javaClass.getMethod("setCurrentItem", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                        .invoke(pager, targetPos, false)
+                }
+            }
+            click(targetTab.cell)
+        }
+
         fun shouldBlockPagerTouch(pager: View, ev: MotionEvent): Boolean {
             if (!active || fixedTabs.size < 2) return false
             val touch = pagerTouchStates.getOrPut(pager) { PagerTouchState() }
@@ -695,6 +714,7 @@ internal object DouyinTopBar {
                     touch.downY = ev.y
                     touch.blocked = false
                     touch.allowed = false
+                    touch.pendingJumpPos = -1
                     return false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -704,10 +724,17 @@ internal object DouyinTopBar {
                     val dy = ev.y - touch.downY
                     if (kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
                         val cur = selected?.nativePosition ?: lastAllowedPosition
-                        val minPos = fixedTabs.first().nativePosition
-                        val maxPos = fixedTabs.last().nativePosition
-                        if ((cur <= minPos && dx > 0f) || (cur >= maxPos && dx < 0f)) {
+                        val allowed = fixedTabs.map { it.nativePosition }
+                        val goingLeftTab = dx > 0f
+                        val immediateNeighbor = if (goingLeftTab) cur - 1 else cur + 1
+                        if (immediateNeighbor !in allowed) {
+                            // Never let ViewPager drag across a cut/hidden page (prevents flashing intermediate videos).
                             touch.blocked = true
+                            touch.pendingJumpPos = if (goingLeftTab) {
+                                allowed.lastOrNull { it < cur } ?: -1
+                            } else {
+                                allowed.firstOrNull { it > cur } ?: -1
+                            }
                             return true
                         } else {
                             touch.allowed = true
@@ -717,8 +744,15 @@ internal object DouyinTopBar {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val wasBlocked = touch.blocked
+                    val jumpPos = touch.pendingJumpPos
+                    val dx = kotlin.math.abs(ev.x - touch.downX)
                     touch.blocked = false
                     touch.allowed = false
+                    touch.pendingJumpPos = -1
+                    if (wasBlocked && ev.actionMasked == MotionEvent.ACTION_UP && jumpPos >= 0 &&
+                        dx > 36f * row.resources.displayMetrics.density) {
+                        row.post { jumpDirectlyTo(jumpPos) }
+                    }
                     return wasBlocked
                 }
                 else -> return touch.blocked

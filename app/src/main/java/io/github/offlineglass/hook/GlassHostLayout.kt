@@ -12712,7 +12712,7 @@ internal fun drawOuterGlass(canvas: Canvas) {
 
 
     internal fun isSelectionMotionRunning(): Boolean =
-        isBarVisualStateAnimating() || positionSpring.isRunning || velocitySpring.isRunning ||
+        sharedTabTouch || isBarVisualStateAnimating() || positionSpring.isRunning || velocitySpring.isRunning ||
             pressSpring.isRunning || scaleXSpring.isRunning || scaleYSpring.isRunning ||
             panelOffsetSpring.isRunning || indicatorVerticalSpring?.isRunning == true
 

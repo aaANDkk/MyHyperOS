@@ -117,8 +117,10 @@ internal class DouyinNavigationState(context: Context) : AppNavigationState {
 
     override fun draw(canvas: Canvas, frame: AdapterNavigationFrame) = renderer.draw(canvas, frame)
     override fun logDiagnostic(message: String) = pageController.logDiagnostic(message)
-    override fun requestVideoBackdrop(host: View, pageAllowed: Boolean) =
-        videoSampler.request(host, pageAllowed, blocksBackdropSampling || pageController.grouponPageActive)
+    override fun requestVideoBackdrop(host: View, pageAllowed: Boolean) {
+        val motionActive = (host as? GlassHostLayout)?.let { it.isPressed || it.isSelectionMotionRunning() } == true
+        videoSampler.request(host, pageAllowed && !motionActive, blocksBackdropSampling || pageController.grouponPageActive)
+    }
     override fun videoBackdrop(): AppVideoBackdrop? = videoSampler.snapshot()
     override fun pageAllowsNavigation(root: View?): Boolean =
         !pageController.messageComposerVisible(root) && !pageController.profilePageActive() &&
@@ -195,8 +197,11 @@ internal class DouyinNavigationState(context: Context) : AppNavigationState {
         }
         if (commentSheetVisible(root)) return
         if (enabled) DouyinTopBar.recoverAttachedRow(root)
-        (host as? io.github.offlineglass.hook.GlassHostLayout)?.let(DouyinTopBar::observeBottomHost)
-        if (!DouyinSidebarPages.isVisible(root)) pageController.update(host, barHeightPx)
+        val glassHost = host as? io.github.offlineglass.hook.GlassHostLayout
+        glassHost?.let(DouyinTopBar::observeBottomHost)
+        // Skip heavy window-tree layout scans while the liquid glass bar is actively sliding/pressed.
+        if (glassHost?.isSelectionMotionRunning() == true) return
+        if (!DouyinSidebarPages.isVisible(root)) pageController.update(host, barHeightPx, selectedTab)
     }
 
     override fun onHostDetached() {

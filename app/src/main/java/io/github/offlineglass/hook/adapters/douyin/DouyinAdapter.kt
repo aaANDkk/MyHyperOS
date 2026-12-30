@@ -58,7 +58,6 @@ internal object DouyinAdapter : TargetAdapter {
             DouyinLongPressInsets.install(lpparam.classLoader)
             DouyinSeekMaskHooks.installViewStubOnly()
             DouyinCommentLayoutHooks.install(lpparam.classLoader)
-            DouyinChatInsets.installInputDiscovery(lpparam.classLoader)
         }
         DouyinPlayerTextureHooks.install(lpparam)
     }
@@ -76,7 +75,6 @@ internal object DouyinAdapter : TargetAdapter {
         DouyinPlayerTextureHooks.prepare(context)
         if (param.processName == param.packageName) {
             DouyinSplashHooks.prepare(context)
-            DouyinChatInsets.install(context)
             (context as? android.app.Activity)?.window?.decorView?.let { root ->
                 root.post { DouyinTopBar.recoverAttachedRow(root) }
             }

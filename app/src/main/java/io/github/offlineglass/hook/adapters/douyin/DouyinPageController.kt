@@ -195,7 +195,7 @@ private val douyinAdvertisementCache = java.util.WeakHashMap<View, Pair<Long, Bo
 
     fun bindMessageHandoff(host: GlassHostLayout) = DouyinChatInsets.markMainNavigation(host, messageViewport)
 
-    fun update(host: View, barHeightPx: Int) {
+    fun update(host: View, barHeightPx: Int, selectedTab: Int = 0) {
         currentBarHeightPx = barHeightPx
         val classicNavigation = (host as? GlassHostLayout)?.config?.classicNavigation == true
         if (classicNavigationLift != classicNavigation) {
@@ -253,12 +253,11 @@ private val douyinAdvertisementCache = java.util.WeakHashMap<View, Pair<Long, Bo
             lastComposerVisible = composerVisible
             lastNavFitSyncAt = now
             cachedActivity()?.let { activity ->
-                if (composerVisible) DouyinChatInsets.watch(activity)
                 GlassInstaller.setNavigationBarImmersion(activity, !requiresNativeNavigationFit(root, composerVisible))
                 DouyinCommentLayoutHooks.updateNavigationAppearance(activity, root)
             }
         }
-        if (composerVisible) {
+        if (composerVisible || selectedTab == 3 || selectedTab == 4) {
             fastForwardHint.restore()
             return
         }
@@ -2732,7 +2731,7 @@ if (relatedHit && view.isAttachedToWindow) {
     }
 
     private companion object {
-        const val DOUYIN_LAYOUT_ADJUST_INTERVAL_MS = 180L
+        const val DOUYIN_LAYOUT_ADJUST_INTERVAL_MS = 350L
         const val DOUYIN_LAYOUT_MAX_VIEWS = 2_500
         const val DOUYIN_LAYOUT_MAX_DEPTH = 24
         const val DOUYIN_BOTTOM_SPACE_ID = "bottom_space"
