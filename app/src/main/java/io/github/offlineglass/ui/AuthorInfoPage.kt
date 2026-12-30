@@ -2,6 +2,7 @@ package io.github.offlineglass.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.MaterialTheme
 import io.github.offlineglass.ui.ManagerMaterialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
