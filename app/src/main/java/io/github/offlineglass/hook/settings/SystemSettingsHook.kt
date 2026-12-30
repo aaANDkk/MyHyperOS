@@ -153,12 +153,16 @@ internal object SystemSettingsHook {
 
     private fun installIconHook(module: XposedModule) {
         var hooked = 0
-        val resHooker = XposedInterface.Hooker { chain ->
-            if (!enabled || !iconBeautify) return@Hooker chain.proceed()
-            val resId = chain.getArg(0) as? Int ?: return@Hooker chain.proceed()
-            if (resId ushr 24 != 0x7f || inModuleResLoad.get() == true) return@Hooker chain.proceed()
-            val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
-            resolveBeautifiedDrawable(res, resId) ?: chain.proceed()
+        fun hookResMethod(method: java.lang.reflect.Method) {
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    if (!enabled || !iconBeautify) return@intercept chain.proceed()
+                    val resId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
+                    if (resId ushr 24 != 0x7f || inModuleResLoad.get() == true) return@intercept chain.proceed()
+                    val res = chain.thisObject as? Resources ?: return@intercept chain.proceed()
+                    resolveBeautifiedDrawable(res, resId) ?: chain.proceed()
+                }
         }
         runCatching {
             val getDrawable = Resources::class.java.getMethod(
@@ -166,9 +170,7 @@ internal object SystemSettingsHook {
                 Int::class.javaPrimitiveType,
                 Resources.Theme::class.java,
             )
-            module.hook(getDrawable)
-                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                .intercept(resHooker)
+            hookResMethod(getDrawable)
             hooked++
         }
         runCatching {
@@ -178,19 +180,10 @@ internal object SystemSettingsHook {
                 Int::class.javaPrimitiveType,
                 Resources.Theme::class.java,
             )
-            module.hook(getForDensity)
-                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                .intercept(resHooker)
+            hookResMethod(getForDensity)
             hooked++
         }
 
-        val implHooker = XposedInterface.Hooker { chain ->
-            if (!enabled || !iconBeautify) return@Hooker chain.proceed()
-            val resId = chain.getArg(2) as? Int ?: return@Hooker chain.proceed()
-            if (resId ushr 24 != 0x7f || inModuleResLoad.get() == true) return@Hooker chain.proceed()
-            val res = chain.getArg(0) as? Resources ?: return@Hooker chain.proceed()
-            resolveBeautifiedDrawable(res, resId) ?: chain.proceed()
-        }
         for (implName in listOf("android.content.res.MiuiResourcesImpl", "android.content.res.ResourcesImpl")) {
             runCatching {
                 val implCls = Class.forName(implName)
@@ -205,7 +198,13 @@ internal object SystemSettingsHook {
                     method.isAccessible = true
                     module.hook(method)
                         .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                        .intercept(implHooker)
+                        .intercept { chain ->
+                            if (!enabled || !iconBeautify) return@intercept chain.proceed()
+                            val resId = chain.getArg(2) as? Int ?: return@intercept chain.proceed()
+                            if (resId ushr 24 != 0x7f || inModuleResLoad.get() == true) return@intercept chain.proceed()
+                            val res = chain.getArg(0) as? Resources ?: return@intercept chain.proceed()
+                            resolveBeautifiedDrawable(res, resId) ?: chain.proceed()
+                        }
                     hooked++
                 }
             }

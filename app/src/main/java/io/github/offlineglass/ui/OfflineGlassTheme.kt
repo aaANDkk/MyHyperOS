@@ -41,9 +41,9 @@ fun OfflineGlassTheme(settings: ManagerSettings, content: @Composable () -> Unit
                 onBackground = miuix.onSurface,
                 surface = miuix.surface,
                 onSurface = miuix.onSurface,
-                surfaceVariant = miuix.surfaceContainerHigh,
+                surfaceVariant = miuix.surfaceContainer,
                 onSurfaceVariant = miuix.onSurfaceVariantSummary,
-                secondaryContainer = miuix.surfaceContainerHigh,
+                secondaryContainer = miuix.surfaceContainer,
                 onSecondaryContainer = miuix.onSurface,
             )
         } else {
@@ -54,9 +54,9 @@ fun OfflineGlassTheme(settings: ManagerSettings, content: @Composable () -> Unit
                 onBackground = miuix.onSurface,
                 surface = miuix.surface,
                 onSurface = miuix.onSurface,
-                surfaceVariant = miuix.surfaceContainerHigh,
+                surfaceVariant = miuix.surfaceContainer,
                 onSurfaceVariant = miuix.onSurfaceVariantSummary,
-                secondaryContainer = miuix.surfaceContainerHigh,
+                secondaryContainer = miuix.surfaceContainer,
                 onSecondaryContainer = miuix.onSurface,
             )
         }

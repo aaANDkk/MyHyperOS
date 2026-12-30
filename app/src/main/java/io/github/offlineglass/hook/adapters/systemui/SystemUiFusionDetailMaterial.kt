@@ -278,21 +278,25 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
         }
 
         val fw = XposedBridge.framework()
-        val stateChanged = XposedInterface.Hooker { chain ->
-            val result = chain.proceed()
-            if (!connected || (miHome && bindings.isEmpty()) || SystemUiNativePathGlass.isWritingMode || !onMain()) {
-                return@Hooker result
-            }
-            val view = chain.thisObject as View
-            safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
-            result
+        fun hookStateChanged(method: Method) {
+            fw.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!connected || (miHome && bindings.isEmpty()) || SystemUiNativePathGlass.isWritingMode || !onMain()) {
+                        return@intercept result
+                    }
+                    val view = chain.thisObject as View
+                    safe { bindings[view]?.refresh(view) ?: considerMiLink(view) }
+                    result
+                }
         }
         for (setter in setters) {
-            fw.hook(setter).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(stateChanged)
+            hookStateChanged(setter)
         }
         runCatching {
             val glass = SystemUiMemberContract.unique(native, "setMiGlass", Void.TYPE, FloatArray::class.java)
-            fw.hook(glass).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(stateChanged)
+            hookStateChanged(glass)
         }.onFailure { SystemUiGlass.diagnostic("fusion native glass hook: ${it.message}") }
 
         if (!miHome) {
@@ -307,12 +311,8 @@ internal class SystemUiFusionDetailMaterial(loader: ClassLoader, private val miH
                     }
             }
         }
-        fw.hook(native.getMethod("setBackgroundDrawable", Drawable::class.java))
-            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-            .intercept(stateChanged)
-        fw.hook(native.getMethod("setOutlineProvider", ViewOutlineProvider::class.java))
-            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-            .intercept(stateChanged)
+        hookStateChanged(native.getMethod("setBackgroundDrawable", Drawable::class.java))
+        hookStateChanged(native.getMethod("setOutlineProvider", ViewOutlineProvider::class.java))
 
         // Lightweight View.drawBackground hook with instant O(1) fast-path when untracked.
         val draw = SystemUiMemberContract.unique(native, "drawBackground", Void.TYPE, Canvas::class.java)

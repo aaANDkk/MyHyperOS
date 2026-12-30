@@ -89,7 +89,7 @@ fun AppIcon(packageName: String, displayName: String, modifier: Modifier = Modif
     } else {
         Box(
             modifier = icon
-                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                .background(MiuixTheme.colorScheme.surfaceContainer),
             contentAlignment = Alignment.Center,
         ) {
             Text(displayName.take(1), fontSize = 20.sp, color = MiuixTheme.colorScheme.onSurface)
