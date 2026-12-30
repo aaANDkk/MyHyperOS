@@ -109,9 +109,9 @@ internal fun SystemSettingsPage(padding: PaddingValues) {
                     MSwitchPreference(
                         title = "设置图标美化",
                         summary = if (isPad) {
-                            "内置两套 50 枚高清图标 · 当前为平板，自动启用平板版「我的设备」与平板专区图标"
+                            "内置两套 51 枚原生矢量图标 · 当前为平板，自动启用平板版「我的设备」与平板专区图标"
                         } else {
-                            "内置两套 50 枚高清图标 · 当前为手机，自动匹配手机版「我的设备」图标"
+                            "内置两套 51 枚原生矢量图标 · 当前为手机，自动匹配手机版「我的设备」图标"
                         },
                         checked = prefs.iconBeautify,
                         enabled = prefs.enabled,
@@ -127,10 +127,17 @@ internal fun SystemSettingsPage(padding: PaddingValues) {
                     }
                     MSwitchPreference(
                         title = "首页加入 Google 入口",
-                        summary = "参考 HyperCeiler，在系统设置首页恢复 Google 服务入口（自动应用所选风格图标）",
+                        summary = "参考 HyperCeiler，在系统设置首页恢复 Google 服务入口（自动应用所选风格矢量图标）",
                         checked = prefs.googleEntry,
                         enabled = prefs.enabled,
                         onCheckedChange = { save(prefs.copy(googleEntry = it)) },
+                    )
+                    MSwitchPreference(
+                        title = "首页加入 LSPosed 入口",
+                        summary = "参考 HyperModifier，在系统设置首页添加 LSPosed/Vector 管理器入口（自动应用所选风格矢量图标）",
+                        checked = prefs.lsposedEntry,
+                        enabled = prefs.enabled,
+                        onCheckedChange = { save(prefs.copy(lsposedEntry = it)) },
                     )
                 }
             }

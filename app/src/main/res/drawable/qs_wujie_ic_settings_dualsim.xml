@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="33.33dp"
+    android:height="33.33dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M13 29.97C13 19.2 13 13.82 15.9 10.14A13.5 13.5 0 0 1 18.14 7.9C21.82 5 27.2 5 37.97 5L58.24 5C61.75 5 63.51 5 65.12 5.56A10.12 10.12 0 0 1 66.22 6.02C67.76 6.76 69 8 71.49 10.49L81.51 20.51C84 23 85.24 24.24 85.98 25.78A10.12 10.12 0 0 1 86.44 26.88C87 28.49 87 30.25 87 33.76L87 70.03C87 80.8 87 86.18 84.1 89.86A13.5 13.5 0 0 1 81.86 92.1C78.18 95 72.8 95 62.03 95L37.97 95C27.2 95 21.82 95 18.14 92.1A13.5 13.5 0 0 1 15.9 89.86C13 86.18 13 80.8 13 70.03Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="50" android:startY="5" android:endX="50" android:endY="95">
+                <item android:offset="0" android:color="#FF8D01"/>
+                <item android:offset="0.5" android:color="#FF8302"/>
+                <item android:offset="1" android:color="#FF7601"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M34.6,43.8H34.6A4,4 0 0 1 38.6,47.8V54.2A4,4 0 0 1 34.6,58.2H34.6A4,4 0 0 1 30.6,54.2V47.8A4,4 0 0 1 34.6,43.8Z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M50,43.8H50A4,4 0 0 1 54,47.8V49.4A4,4 0 0 1 50,53.4H50A4,4 0 0 1 46,49.4V47.8A4,4 0 0 1 50,43.8Z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M65.4,43.8H65.4A4,4 0 0 1 69.4,47.8V54.2A4,4 0 0 1 65.4,58.2H65.4A4,4 0 0 1 61.4,54.2V47.8A4,4 0 0 1 65.4,43.8Z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M34.6,66.6H34.6A4,4 0 0 1 38.6,70.6V71.4A4,4 0 0 1 34.6,75.4H34.6A4,4 0 0 1 30.6,71.4V70.6A4,4 0 0 1 34.6,66.6Z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M50,61H50A4,4 0 0 1 54,65V71.4A4,4 0 0 1 50,75.4H50A4,4 0 0 1 46,71.4V65A4,4 0 0 1 50,61Z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M65.4,66.6H65.4A4,4 0 0 1 69.4,70.6V71.4A4,4 0 0 1 65.4,75.4H65.4A4,4 0 0 1 61.4,71.4V70.6A4,4 0 0 1 65.4,66.6Z" android:fillColor="#FFFFFF"/>
+</vector>

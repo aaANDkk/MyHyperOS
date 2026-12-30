@@ -1,53 +1,66 @@
 package io.github.offlineglass.hook.settings
 
+import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.LauncherApps
 import android.content.res.Resources
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Bundle
+import android.os.Process
 import android.util.SparseArray
 import android.util.TypedValue
+import android.widget.ImageView
+import android.widget.Toast
 import io.github.libxposed.api.XposedModule
 import io.github.offlineglass.BuildConfig
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
+import java.lang.reflect.Field
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.ZipFile
 
 /**
  * Lightweight, event-driven hooks for HyperOS System Settings (`com.android.settings`):
- *  1. Qure G2 continuous-curvature icon beautification (50 crisp 2x lossless WebP icons built-in,
- *     automatically mapping `ic_my_device` -> `ic_my_device_pad` on tablets and `ic_my_device` on
- *     phones; O(1) SparseArray lookup with near-zero overhead).
+ *  1. Native VectorDrawable icon beautification (51 crisp vector icons × 2 styles: Qure flat &
+ *     Wujie skeuomorphic, resolution-independent on both phones and tablets).
  *  2. Google Settings homepage entry unlocked via `MiuiSettings.updateHeaderList` ->
  *     `AddGoogleSettingsHeaders` (inspired by ReChronoRain/HyperCeiler, deduplicated for global ROMs).
+ *  3. LSPosed/Vector manager homepage entry (ported from AritxOnly/HyperModifier's
+ *     `SettingsHomeHooks` / `SettingsHomeHeaderPolicy` / `LsposedManagerLauncher`).
  */
 internal object SystemSettingsHook {
     private const val SETTINGS_PKG = SystemSettingsConfig.PACKAGE_NAME
     private const val GMS_PKG = "com.google.android.gms"
-    private const val ASSET_DIR_FLAT = "assets/settings_icons/"
-    private const val ASSET_DIR_SKEUO = "assets/settings_icons_wujie/"
-    // Icons are rendered at 200x200 px (2x supersampled over stock 100px @ xxhdpi=480dpi -> 33.33dp).
-    private const val ICON_BITMAP_DENSITY = 960
+    private const val DRAWABLE_PREFIX_FLAT = "qs_flat_"
+    private const val DRAWABLE_PREFIX_SKEUO = "qs_wujie_"
+    private const val LSPOSED_ICON_NAME = "ic_lsposed"
+    private const val LSPOSED_HEADER_ID = 0x4d484d0002L
+    private const val ENTRY_GROUP_MIDDLE = 0x4d484d + 3
+    private const val LSPOSED_PKG = "org.lsposed.manager"
+    private const val VECTOR_PKG = "org.matrix.vector.manager"
 
     @Volatile private var installed = false
     @Volatile private var enabled = SystemSettingsConfig.DEFAULT_ENABLED
     @Volatile private var iconBeautify = SystemSettingsConfig.DEFAULT_ICON_BEAUTIFY
     @Volatile private var iconStyle = SystemSettingsConfig.DEFAULT_ICON_STYLE
     @Volatile private var googleEntry = SystemSettingsConfig.DEFAULT_GOOGLE_ENTRY
+    @Volatile private var lsposedEntry = SystemSettingsConfig.DEFAULT_LSPOSED_ENTRY
     @Volatile private var isPad = false
-    @Volatile private var moduleApkPath: String? = null
-    @Volatile private var idToAssetName: SparseArray<String>? = null
+    @Volatile private var frameworkName: String = ""
+    @Volatile private var idToIconName: SparseArray<String>? = null
+    @Volatile private var cachedModRes: Resources? = null
 
-    private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
+    private val drawableStateCache = ConcurrentHashMap<String, Drawable.ConstantState>()
     private val mapLock = Any()
-    private val zipLock = Any()
-    @Volatile private var cachedZip: ZipFile? = null
+    private val modResLock = Any()
+    private val inModuleResLoad = ThreadLocal<Boolean>()
 
-    // Exact drawable resource names in `com.android.settings` matching our 50 bundled Qure G2 icons.
-    // On tablets (`isPad == true`), `ic_my_device` automatically resolves to `ic_my_device_pad.webp`.
+    // Exact drawable resource names in `com.android.settings` matching our 50 bundled vector icons
+    // (plus `ic_lsposed` used for the injected homepage manager entry).
+    // On tablets (`isPad == true`), `ic_my_device` automatically resolves to `ic_my_device_pad`.
     private val ICON_RESOURCE_NAMES = listOf(
         "com_android_thememanager",
         "device_description_battery",
@@ -104,13 +117,13 @@ internal object SystemSettingsHook {
         if (installed) return
         installed = true
         isPad = SystemSettingsConfig.isTabletDevice()
-        moduleApkPath = runCatching { module.moduleApplicationInfo.sourceDir }.getOrNull()
+        frameworkName = runCatching { module.frameworkName }.getOrDefault("")
         bindRemotePrefs(module)
         installIconHook()
-        installGoogleEntryHook(classLoader)
+        installHomepageEntriesHook(classLoader)
         XposedBridge.log(
-            "MyHyperOS SystemSettingsHook installed (isPad=$isPad, apk=${moduleApkPath != null}, " +
-                "enabled=$enabled, icons=$iconBeautify, style=$iconStyle, google=$googleEntry)",
+            "MyHyperOS SystemSettingsHook installed (isPad=$isPad, fw=$frameworkName, " +
+                "enabled=$enabled, icons=$iconBeautify, style=$iconStyle, google=$googleEntry, lsposed=$lsposedEntry)",
         )
     }
 
@@ -131,11 +144,11 @@ internal object SystemSettingsHook {
             prefs.getString(SystemSettingsConfig.KEY_ICON_STYLE, SystemSettingsConfig.DEFAULT_ICON_STYLE),
         )
         googleEntry = prefs.getBoolean(SystemSettingsConfig.KEY_GOOGLE_ENTRY, SystemSettingsConfig.DEFAULT_GOOGLE_ENTRY)
+        lsposedEntry = prefs.getBoolean(SystemSettingsConfig.KEY_LSPOSED_ENTRY, SystemSettingsConfig.DEFAULT_LSPOSED_ENTRY)
     }
 
     private fun installIconHook() {
         var hooked = 0
-        // 1. Public Resources APIs (ImageView.setImageResource, Context.getDrawable, ContextCompat.getDrawable)
         runCatching {
             val getDrawable = Resources::class.java.getMethod(
                 "getDrawable",
@@ -144,7 +157,7 @@ internal object SystemSettingsHook {
             )
             XposedBridge.hookMethod(getDrawable, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!enabled || !iconBeautify) return
+                    if (!enabled || !iconBeautify || inModuleResLoad.get() == true) return
                     val resId = p.args[0] as? Int ?: return
                     if (resId ushr 24 != 0x7f) return
                     val res = p.thisObject as? Resources ?: return
@@ -163,7 +176,7 @@ internal object SystemSettingsHook {
             )
             XposedBridge.hookMethod(getForDensity, object : XC_MethodHook() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (!enabled || !iconBeautify) return
+                    if (!enabled || !iconBeautify || inModuleResLoad.get() == true) return
                     val resId = p.args[0] as? Int ?: return
                     if (resId ushr 24 != 0x7f) return
                     val res = p.thisObject as? Resources ?: return
@@ -174,7 +187,6 @@ internal object SystemSettingsHook {
             hooked++
         }
 
-        // 2. MiuiResourcesImpl + ResourcesImpl loadDrawable (XML LayoutInflater / TypedArray / MIUI Theme overlay)
         for (implName in listOf("android.content.res.MiuiResourcesImpl", "android.content.res.ResourcesImpl")) {
             runCatching {
                 val implCls = Class.forName(implName)
@@ -189,7 +201,7 @@ internal object SystemSettingsHook {
                     method.isAccessible = true
                     XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(p: MethodHookParam) {
-                            if (!enabled || !iconBeautify) return
+                            if (!enabled || !iconBeautify || inModuleResLoad.get() == true) return
                             val resId = p.args[2] as? Int ?: return
                             if (resId ushr 24 != 0x7f) return
                             val res = p.args[0] as? Resources ?: return
@@ -201,136 +213,284 @@ internal object SystemSettingsHook {
                 }
             }
         }
-        XposedBridge.log("MyHyperOS SystemSettings icon hooks installed: count=$hooked")
+        XposedBridge.log("MyHyperOS SystemSettings vector icon hooks installed: count=$hooked")
     }
 
     private fun ensureIdMap(res: Resources, sampleId: Int): SparseArray<String>? {
-        idToAssetName?.let { return it }
+        idToIconName?.let { return it }
         val pkg = runCatching { res.getResourcePackageName(sampleId) }.getOrNull() ?: return null
         if (pkg != SETTINGS_PKG) return null
         synchronized(mapLock) {
-            idToAssetName?.let { return it }
+            idToIconName?.let { return it }
             val map = SparseArray<String>(ICON_RESOURCE_NAMES.size)
             for (name in ICON_RESOURCE_NAMES) {
                 val id = res.getIdentifier(name, "drawable", SETTINGS_PKG)
                 if (id != 0) {
-                    val assetName = if (name == "ic_my_device" && isPad) "ic_my_device_pad" else name
-                    map.put(id, assetName)
+                    val targetName = if (name == "ic_my_device" && isPad) "ic_my_device_pad" else name
+                    map.put(id, targetName)
                 }
             }
-            idToAssetName = map
-            XposedBridge.log("MyHyperOS SystemSettings icon map ready: ${map.size()} icons (isPad=$isPad)")
+            idToIconName = map
+            XposedBridge.log("MyHyperOS SystemSettings vector icon map ready: ${map.size()} icons (isPad=$isPad)")
             return map
         }
     }
 
-    private fun resolveBeautifiedDrawable(res: Resources, resId: Int): BitmapDrawable? {
+    private fun ensureModuleResources(hostContext: Context? = null): Resources? {
+        cachedModRes?.let { return it }
+        synchronized(modResLock) {
+            cachedModRes?.let { return it }
+            val ctx = hostContext ?: runCatching {
+                val at = Class.forName("android.app.ActivityThread")
+                at.getMethod("currentApplication").invoke(null) as? Application
+            }.getOrNull() ?: return null
+            return runCatching {
+                ctx.createPackageContext(BuildConfig.APPLICATION_ID, 0).resources.also { cachedModRes = it }
+            }.onFailure {
+                XposedBridge.log("MyHyperOS SystemSettings module resources unavailable: ${it.message}")
+            }.getOrNull()
+        }
+    }
+
+    private fun loadModuleDrawable(res: Resources, iconName: String, hostContext: Context? = null): Drawable? {
+        val prefix = if (iconStyle == SystemSettingsConfig.STYLE_SKEUOMORPHIC) DRAWABLE_PREFIX_SKEUO else DRAWABLE_PREFIX_FLAT
+        val drawableName = "$prefix$iconName"
+        drawableStateCache[drawableName]?.let { return it.newDrawable(res) }
+        val modRes = ensureModuleResources(hostContext) ?: return null
+        val prev = inModuleResLoad.get()
+        inModuleResLoad.set(true)
+        return try {
+            val id = modRes.getIdentifier(drawableName, "drawable", BuildConfig.APPLICATION_ID)
+            if (id == 0) {
+                XposedBridge.log("MyHyperOS SystemSettings missing vector drawable: $drawableName")
+                return null
+            }
+            val loaded = modRes.getDrawable(id, null) ?: return null
+            val cs = loaded.constantState
+            if (cs != null) {
+                drawableStateCache.putIfAbsent(drawableName, cs)
+                (drawableStateCache[drawableName] ?: cs).newDrawable(res)
+            } else {
+                loaded
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("MyHyperOS SystemSettings load vector failed ($drawableName): ${t.message}")
+            null
+        } finally {
+            inModuleResLoad.set(prev)
+        }
+    }
+
+    private fun resolveBeautifiedDrawable(res: Resources, resId: Int): Drawable? {
         val map = ensureIdMap(res, resId) ?: return null
-        val assetName = map.get(resId) ?: return null
+        val iconName = map.get(resId) ?: return null
         val pkg = runCatching { res.getResourcePackageName(resId) }.getOrNull()
         if (pkg != SETTINGS_PKG) return null
-        val dir = if (iconStyle == SystemSettingsConfig.STYLE_SKEUOMORPHIC) ASSET_DIR_SKEUO else ASSET_DIR_FLAT
-        val bitmap = loadBitmap("$dir$assetName.webp") ?: return null
-        return BitmapDrawable(res, bitmap)
+        return loadModuleDrawable(res, iconName)
     }
 
-    private fun resolveModuleApkPath(): String? {
-        moduleApkPath?.let { return it }
-        val resolved = runCatching {
-            val at = Class.forName("android.app.ActivityThread")
-            val app = at.getMethod("currentApplication").invoke(null) as? Application
-            app?.packageManager?.getApplicationInfo(BuildConfig.APPLICATION_ID, 0)?.sourceDir
-        }.getOrNull()
-        if (resolved != null) moduleApkPath = resolved
-        return resolved
+    private fun resolveManagerPackage(): String {
+        val lower = frameworkName.lowercase(Locale.ROOT)
+        return if (lower.contains("vector")) VECTOR_PKG else LSPOSED_PKG
     }
 
-    private fun openModuleZip(): ZipFile? {
-        cachedZip?.let { return it }
-        val path = resolveModuleApkPath() ?: return null
-        synchronized(zipLock) {
-            cachedZip?.let { return it }
-            return runCatching { ZipFile(path).also { cachedZip = it } }
-                .onFailure { XposedBridge.log("MyHyperOS SystemSettings ZipFile open failed: ${it.message}") }
-                .getOrNull()
-        }
-    }
+    private fun installHomepageEntriesHook(classLoader: ClassLoader) {
+        val miuiSettings = runCatching {
+            Class.forName("com.android.settings.MiuiSettings", false, classLoader)
+        }.onFailure {
+            XposedBridge.log("MyHyperOS SystemSettings MiuiSettings unavailable: ${it.message}")
+        }.getOrNull() ?: return
 
-    private fun decodeBytes(bytes: ByteArray): Bitmap? {
-        val opts = BitmapFactory.Options().apply {
-            inScaled = false
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.apply {
-            density = ICON_BITMAP_DENSITY
-        }
-    }
+        val headerCls = runCatching {
+            Class.forName("com.android.settingslib.miuisettings.preference.PreferenceActivity\$Header", false, classLoader)
+        }.getOrNull() ?: return
 
-    private fun loadBitmap(assetPath: String): Bitmap? {
-        bitmapCache[assetPath]?.let { return it }
-        val bytes: ByteArray? =
-            // Tier 1: Direct ZipFile read from module APK (reliable under LSPosed InMemoryDexClassLoader).
-            runCatching {
-                val zip = openModuleZip() ?: return@runCatching null
-                val entry = zip.getEntry(assetPath) ?: return@runCatching null
-                synchronized(zipLock) { zip.getInputStream(entry).use { it.readBytes() } }
-            }.getOrNull()
-                // Tier 2: Module AssetManager via createPackageContext (system UID 1000).
-                ?: runCatching {
-                    val at = Class.forName("android.app.ActivityThread")
-                    val app = at.getMethod("currentApplication").invoke(null) as? Application ?: return@runCatching null
-                    val modCtx = app.createPackageContext(BuildConfig.APPLICATION_ID, 0)
-                    modCtx.assets.open(assetPath.removePrefix("assets/")).use { it.readBytes() }
-                }.getOrNull()
-                // Tier 3: ClassLoader resource fallback.
-                ?: runCatching {
-                    SystemSettingsHook::class.java.classLoader?.getResourceAsStream(assetPath)?.use { it.readBytes() }
-                }.getOrNull()
+        val headerIdField = runCatching { headerCls.getField("id") }.getOrNull() ?: return
+        val addGoogleHeaders = miuiSettings.declaredMethods.firstOrNull { m ->
+            m.name == "AddGoogleSettingsHeaders" && m.parameterCount == 1 &&
+                List::class.java.isAssignableFrom(m.parameterTypes[0])
+        }?.apply { isAccessible = true }
 
-        if (bytes == null) {
-            XposedBridge.log("MyHyperOS SystemSettings missing icon asset: $assetPath")
-            return null
-        }
-        val decoded = decodeBytes(bytes) ?: return null
-        bitmapCache.putIfAbsent(assetPath, decoded)
-        return bitmapCache[assetPath] ?: decoded
-    }
-
-    private fun installGoogleEntryHook(classLoader: ClassLoader) {
+        // 1. Hook updateHeaderList for Google entry + LSPosed/Vector manager entry.
         runCatching {
-            val miuiSettings = Class.forName("com.android.settings.MiuiSettings", false, classLoader)
             val updateHeaderList = miuiSettings.declaredMethods.firstOrNull { m ->
                 m.name == "updateHeaderList" && m.parameterCount == 1 &&
                     List::class.java.isAssignableFrom(m.parameterTypes[0])
-            }?.apply { isAccessible = true } ?: return
-            val addGoogleHeaders = miuiSettings.declaredMethods.firstOrNull { m ->
-                m.name == "AddGoogleSettingsHeaders" && m.parameterCount == 1 &&
-                    List::class.java.isAssignableFrom(m.parameterTypes[0])
-            }?.apply { isAccessible = true } ?: return
+            }?.apply { isAccessible = true } ?: return@runCatching
 
-            var intentField: java.lang.reflect.Field? = null
-
+            var intentField: Field? = null
             XposedBridge.hookMethod(updateHeaderList, object : XC_MethodHook() {
+                override fun beforeHookedMethod(p: MethodHookParam) {
+                    @Suppress("UNCHECKED_CAST")
+                    val list = p.args.getOrNull(0) as? MutableList<Any?> ?: return
+                    removeInjectedHeader(list, headerIdField)
+                }
+
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (p.hasThrowable() || !enabled || !googleEntry) return
-                    val list = p.args.getOrNull(0) as? MutableList<*> ?: return
-                    val alreadyPresent = list.any { header ->
-                        if (header == null) return@any false
-                        val field = intentField ?: runCatching {
-                            header.javaClass.getField("intent").apply { isAccessible = true }
-                        }.getOrNull()?.also { intentField = it } ?: return@any false
-                        val intent = runCatching { field.get(header) as? Intent }.getOrNull()
-                        val pkg = intent?.component?.packageName ?: intent?.`package`
-                        pkg == GMS_PKG
+                    if (p.hasThrowable() || !enabled) return
+                    @Suppress("UNCHECKED_CAST")
+                    val list = p.args.getOrNull(0) as? MutableList<Any?> ?: return
+                    val context = p.thisObject as? Context ?: return
+
+                    if (googleEntry && addGoogleHeaders != null) {
+                        val alreadyPresent = list.any { header ->
+                            if (header == null) return@any false
+                            val field = intentField ?: runCatching {
+                                header.javaClass.getField("intent").apply { isAccessible = true }
+                            }.getOrNull()?.also { intentField = it } ?: return@any false
+                            val intent = runCatching { field.get(header) as? Intent }.getOrNull()
+                            val pkg = intent?.component?.packageName ?: intent?.`package`
+                            pkg == GMS_PKG
+                        }
+                        if (!alreadyPresent) {
+                            runCatching { addGoogleHeaders.invoke(p.thisObject, list) }
+                                .onFailure { XposedBridge.log("MyHyperOS AddGoogleSettingsHeaders failed: ${it.message}") }
+                        }
                     }
-                    if (!alreadyPresent) {
-                        runCatching { addGoogleHeaders.invoke(p.thisObject, list) }
-                            .onFailure { XposedBridge.log("MyHyperOS AddGoogleSettingsHeaders failed: ${it.message}") }
+
+                    if (lsposedEntry) {
+                        runCatching { insertLsposedHeader(context, list, headerCls, headerIdField) }
+                            .onFailure { XposedBridge.log("MyHyperOS insertLsposedHeader failed: ${it.message}") }
                     }
                 }
             })
         }.onFailure {
-            XposedBridge.log("MyHyperOS SystemSettings Google entry hook unavailable: ${it.message}")
+            XposedBridge.log("MyHyperOS SystemSettings updateHeaderList hook failed: ${it.message}")
         }
+
+        // 2. Hook onHeaderClick to launch LSPosed / Vector manager (ported from HyperModifier).
+        runCatching {
+            val onHeaderClick = miuiSettings.getDeclaredMethod("onHeaderClick", headerCls, Int::class.javaPrimitiveType)
+            onHeaderClick.isAccessible = true
+            XposedBridge.hookMethod(onHeaderClick, object : XC_MethodHook() {
+                override fun beforeHookedMethod(p: MethodHookParam) {
+                    val header = p.args.getOrNull(0) ?: return
+                    val id = runCatching { headerIdField.getLong(header) }.getOrDefault(0L)
+                    if (id != LSPOSED_HEADER_ID) return
+                    val activity = p.thisObject as? Activity ?: return
+                    openFrameworkManager(activity, resolveManagerPackage())
+                    p.result = null
+                }
+            })
+        }.onFailure {
+            XposedBridge.log("MyHyperOS SystemSettings onHeaderClick hook failed: ${it.message}")
+        }
+
+        // 3. Hook HeaderAdapter.setIcon to bind our crisp native VectorDrawable LSPosed icon.
+        runCatching {
+            val adapterCls = Class.forName("com.android.settings.MiuiSettings\$HeaderAdapter", false, classLoader)
+            val holderCls = Class.forName("com.android.settings.MiuiSettings\$HeaderViewHolder", false, classLoader)
+            val iconField = holderCls.getDeclaredField("icon").apply { isAccessible = true }
+            val setIcon = adapterCls.getDeclaredMethod("setIcon", holderCls, headerCls).apply { isAccessible = true }
+            XposedBridge.hookMethod(setIcon, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    val header = p.args.getOrNull(1) ?: return
+                    val id = runCatching { headerIdField.getLong(header) }.getOrDefault(0L)
+                    if (id != LSPOSED_HEADER_ID) return
+                    val iconView = runCatching { iconField.get(p.args.getOrNull(0)) as? ImageView }.getOrNull() ?: return
+                    val drawable = loadModuleDrawable(iconView.resources, LSPOSED_ICON_NAME, iconView.context) ?: return
+                    iconView.setImageDrawable(drawable)
+                }
+            })
+        }.onFailure {
+            XposedBridge.log("MyHyperOS SystemSettings setIcon hook failed: ${it.message}")
+        }
+    }
+
+    private fun removeInjectedHeader(headers: MutableList<Any?>, headerIdField: Field) {
+        val it = headers.iterator()
+        while (it.hasNext()) {
+            val item = it.next() ?: continue
+            val id = runCatching { headerIdField.getLong(item) }.getOrDefault(0L)
+            if (id == LSPOSED_HEADER_ID) it.remove()
+        }
+    }
+
+    private fun insertLsposedHeader(
+        context: Context,
+        headers: MutableList<Any?>,
+        headerCls: Class<*>,
+        headerIdField: Field,
+    ) {
+        val managerPkg = resolveManagerPackage()
+        val title = if (managerPkg == VECTOR_PKG) "Vector" else "LSPosed"
+        val header = headerCls.getDeclaredConstructor().newInstance()
+        headerIdField.setLong(header, LSPOSED_HEADER_ID)
+        headerCls.getField("title").set(header, title)
+        headerCls.getField("titleRes").setInt(header, 0)
+        headerCls.getField("summary").set(header, "")
+        headerCls.getField("extras").set(header, Bundle())
+        runCatching { headerCls.getField("key").set(header, "myhyperos-entry-lsposed") }
+        headerCls.getField("groupId").setInt(header, ENTRY_GROUP_MIDDLE)
+        val fallbackIcon = context.resources.getIdentifier("ic_settings_24dp", "drawable", SETTINGS_PKG)
+        headerCls.getField("iconRes").setInt(
+            header,
+            if (fallbackIcon != 0) fallbackIcon else android.R.drawable.ic_menu_preferences,
+        )
+        headerCls.getField("intent").set(header, Intent(Intent.ACTION_MAIN).setPackage(managerPkg))
+
+        val personalizeId = context.resources.getIdentifier("personalize_title", "id", SETTINGS_PKG)
+        val hyperAiId = context.resources.getIdentifier("xiao_mi_hyperos_ai", "id", SETTINGS_PKG)
+        var pos = -1
+        for (i in headers.indices) {
+            val item = headers[i] ?: continue
+            val id = runCatching { headerIdField.getLong(item) }.getOrDefault(0L)
+            if (personalizeId != 0 && id == personalizeId.toLong()) {
+                pos = i
+                break
+            }
+        }
+        if (pos < 0 && hyperAiId != 0) {
+            for (i in headers.indices) {
+                val item = headers[i] ?: continue
+                val id = runCatching { headerIdField.getLong(item) }.getOrDefault(0L)
+                if (id == hyperAiId.toLong()) {
+                    pos = i + 1
+                    break
+                }
+            }
+        }
+        if (pos < 0) return
+        headers.add(pos, header)
+    }
+
+    private fun openFrameworkManager(context: Context, managerPkg: String) {
+        val pm = context.packageManager
+        val standalone = runCatching { pm.getLaunchIntentForPackage(managerPkg) }.getOrNull()
+        if (standalone != null) {
+            val launched = runCatching {
+                context.startActivity(standalone.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+            if (launched) return
+        }
+        // Try official parasitic shortcut exposed by com.android.shell (matches HyperModifier).
+        runCatching {
+            val launcher = context.getSystemService(LauncherApps::class.java) ?: return@runCatching false
+            val query = LauncherApps.ShortcutQuery()
+                .setPackage("com.android.shell")
+                .setQueryFlags(
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED_BY_ANY_LAUNCHER or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC,
+                )
+            val token = if (managerPkg == VECTOR_PKG) "vector" else "lsposed"
+            val shortcuts = launcher.getShortcuts(query, Process.myUserHandle()) ?: return@runCatching false
+            for (shortcut in shortcuts) {
+                if (!shortcut.isEnabled) continue
+                val idMatch = shortcut.id.lowercase(Locale.ROOT).contains(token)
+                val labelMatch = shortcut.shortLabel?.toString()?.equals(token, ignoreCase = true) == true
+                val categoryMatch = shortcut.intents?.any { it.hasCategory("$managerPkg.LAUNCH_MANAGER") } == true
+                if (idMatch || labelMatch || categoryMatch) {
+                    launcher.startShortcut(shortcut, null, null)
+                    return@runCatching true
+                }
+            }
+            false
+        }.onSuccess { opened ->
+            if (opened) return
+        }.onFailure {
+            XposedBridge.log("MyHyperOS openFrameworkManager shortcut failed: ${it.message}")
+        }
+        Toast.makeText(context, "无法打开管理器，请使用管理器自身入口或桌面快捷方式。", Toast.LENGTH_SHORT).show()
     }
 }
