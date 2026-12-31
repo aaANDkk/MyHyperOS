@@ -109,12 +109,6 @@ internal object SystemUiNativePathGlass {
                     if (existing == null || !existing.contentEquals(value)) {
                         tokens[view] = value.copyOf()
                         dirtyViews[view] = true
-                        SystemUiIslandExpanded.onNativeGlassPending(view)
-                    } else if (SystemUiIslandExpanded.isTracked(view) && !layers.containsKey(view)) {
-                        // Rapid two-island switch re-applies the identical expanded glass token
-                        // after an interrupted transition cleared the layer; re-arm upgrade!
-                        dirtyViews[view] = true
-                        SystemUiIslandExpanded.onNativeGlassPending(view)
                     }
                     result
                 }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
@@ -142,22 +136,9 @@ internal object SystemUiNativePathGlass {
                     if (mode != BACKGROUND_MODE) {
                         if (layers.containsKey(view)) drop(view)
                     } else {
-                        // On expanded Super Island views, song changes or screen lock/unlock re-enable
-                        // mode=1 while the view is hidden. Drop any stale PATH_MODE layer immediately
-                        // so applyGeometry never stamps a Path outline onto a mode=1 view!
-                        if (SystemUiIslandExpanded.isTracked(view) && layers.containsKey(view)) {
-                            drop(view)
-                        }
                         dirtyViews[view] = true
-                        SystemUiIslandExpanded.onBeforeRectangularBlur(view)
                     }
-                    val result = chain.proceed()
-                    if (mode == BACKGROUND_MODE && SystemUiIslandExpanded.isTracked(view)) {
-                        // Defer upgrade to onPreDraw so updateBackgroundBg finishes Step 3
-                        // (setMiViewMaterialType(1) + setMiGlass) before we build PATH_MODE.
-                        SystemUiIslandExpanded.onNativeGlassPending(view)
-                    }
-                    result
+                    chain.proceed()
                 }.let { h -> XC_MethodHook.Unhook { h.unhook() } }
             hooks += fw.hook(api.beginRecording)
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
@@ -240,10 +221,7 @@ internal object SystemUiNativePathGlass {
             return true
         }
         val mode = api.getMode.invoke(view) as Int
-        // Self-heal tracked expanded island views if an interrupted two-island switch left
-        // mode=0 without a layer while HyperOS still has mMaterialType == BIONICS (1) and a valid token.
-        val islandRecover = mode == 0 && existing == null && SystemUiIslandExpanded.isTracked(view)
-        if (mode != BACKGROUND_MODE && !(mode == 0 && existing != null) && !islandRecover) {
+        if (mode != BACKGROUND_MODE && !(mode == 0 && existing != null)) {
             clear(view)
             return false
         }
@@ -370,7 +348,6 @@ internal object SystemUiNativePathGlass {
             it.discardDisplayList()
         }
         layer.release()
-        SystemUiIslandExpanded.onNativeGlassDropped(view)
         view.invalidateOutline()
         view.invalidate()
         return true

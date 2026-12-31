@@ -6,6 +6,19 @@ import android.util.Log
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 
+internal data class ThemeCrackScopeStatus(
+    val systemFramework: Boolean,
+    val themeManager: Boolean,
+    val assistant: Boolean,
+    val home: Boolean,
+) {
+    val allGranted: Boolean
+        get() = systemFramework && themeManager && assistant && home
+
+    val missingCount: Int
+        get() = listOf(systemFramework, themeManager, assistant, home).count { !it }
+}
+
 /** Private local settings stay authoritative; atomically mirror their revision to the framework. */
 object ModernSettingsBridge {
     @Volatile private var service: XposedService? = null
@@ -29,20 +42,15 @@ object ModernSettingsBridge {
         service?.scope?.let { if ("com.android.settings" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"
 
-    /**
-     * Theme crack spans four hosts. Keep the status explicit in the manager so
-     * the user can see which of the four LSPosed scopes still need ticking.
-     */
-    internal fun themeCrackScopeSummary(): String? = runCatching {
+    /** Theme crack spans four hosts; return each host separately so the UI can render rows. */
+    internal fun themeCrackScopeStatus(): ThemeCrackScopeStatus? = runCatching {
         service?.scope?.let { scope ->
-            listOf(
-                "系统框架" to (("system" in scope) || ("android" in scope)),
-                "主题壁纸" to ("com.android.thememanager" in scope),
-                "智能助理" to ("com.miui.personalassistant" in scope),
-                "系统桌面" to ("com.miui.home" in scope),
-            ).joinToString(" · ") { (label, granted) ->
-                "$label ${if (granted) "✓" else "✗"}"
-            }
+            ThemeCrackScopeStatus(
+                systemFramework = "system" in scope || "android" in scope,
+                themeManager = "com.android.thememanager" in scope,
+                assistant = "com.miui.personalassistant" in scope,
+                home = "com.miui.home" in scope,
+            )
         }
     }.getOrNull()
 

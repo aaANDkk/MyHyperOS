@@ -128,6 +128,21 @@ internal object ManagerGerman {
         "自动旋转" to "Automatisch drehen",
         "屏幕录制" to "Bildschirmaufnahme",
         "小米互传" to "Mi Share",
+        "HyperOS 主题破解" to "HyperOS-Theme-Patcher",
+        "已开启 · 主题、字体与小组件校验" to "Aktiv · Theme-, Schrift- und Widget-Prüfungen",
+        "未开启" to "Aus",
+        "作用域状态" to "Bereichsstatus",
+        "系统框架" to "Systemframework",
+        "主题壁纸" to "Designs",
+        "系统桌面" to "Startbildschirm",
+        "已勾选" to "Gewährt",
+        "未勾选" to "Nicht gewährt",
+        "无法读取 LSPosed 作用域状态" to "LSPosed-Bereichsstatus kann nicht gelesen werden",
+        "请到 LSPosed 勾选未授权的作用域；作用域变更后需重启对应应用，系统框架需重启设备。" to "Aktivieren Sie die fehlenden Bereiche in LSPosed. Starten Sie die betroffenen Apps nach Änderungen neu; Systemframework erfordert einen Geräteneustart.",
+        "查看技术说明" to "Technische Details anzeigen",
+        "收起技术说明" to "Technische Details ausblenden",
+        "系统框架仅在主题校验期间临时放行 DRM；主题壁纸处理购买状态、折扣角标与大图标授权；智能助理处理付费小组件；旧版系统桌面处理付费桌面组件，新版 Flutter 桌面会自动跳过。" to "Systemframework umgeht DRM nur während der Theme-Prüfung; Designs verwalten Käufe, Rabatt-Badges und Rechte für große Symbole; App Vault verwaltet kostenpflichtige Widgets; der alte Launcher verwaltet kostenpflichtige Desktop-Widgets, der neuere Flutter-Launcher wird automatisch übersprungen.",
+        "此开关独立于各应用的「圆角优化」开关。" to "Dieser Schalter ist unabhängig vom Eckenradius-Schalter der einzelnen Apps.",
     )
 
     val patterns = managerTranslationPatterns(

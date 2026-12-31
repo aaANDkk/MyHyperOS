@@ -128,6 +128,21 @@ internal object ManagerPortuguese {
         "自动旋转" to "Rotação automática",
         "屏幕录制" to "Gravação de tela",
         "小米互传" to "Mi Share",
+        "HyperOS 主题破解" to "Patch de tema HyperOS",
+        "已开启 · 主题、字体与小组件校验" to "Ativado · verificações de tema, fonte e widgets",
+        "未开启" to "Desativado",
+        "作用域状态" to "Status dos escopos",
+        "系统框架" to "Estrutura do sistema",
+        "主题壁纸" to "Temas",
+        "系统桌面" to "Tela inicial",
+        "已勾选" to "Concedido",
+        "未勾选" to "Não concedido",
+        "无法读取 LSPosed 作用域状态" to "Não foi possível ler o status dos escopos do LSPosed",
+        "请到 LSPosed 勾选未授权的作用域；作用域变更后需重启对应应用，系统框架需重启设备。" to "Conceda os escopos ausentes no LSPosed. Reinicie os apps afetados após alterar os escopos; a Estrutura do sistema exige reiniciar o dispositivo.",
+        "查看技术说明" to "Mostrar detalhes técnicos",
+        "收起技术说明" to "Ocultar detalhes técnicos",
+        "系统框架仅在主题校验期间临时放行 DRM；主题壁纸处理购买状态、折扣角标与大图标授权；智能助理处理付费小组件；旧版系统桌面处理付费桌面组件，新版 Flutter 桌面会自动跳过。" to "A Estrutura do sistema ignora o DRM apenas durante a validação de temas; Temas cuidam de compras, selos de desconto e direitos de ícones grandes; o App Vault cuida de widgets pagos; o launcher antigo cuida de widgets pagos da tela inicial, enquanto o launcher Flutter mais novo é ignorado automaticamente.",
+        "此开关独立于各应用的「圆角优化」开关。" to "Este interruptor é independente da opção de cantos arredondados de cada aplicativo.",
     )
 
     val patterns = managerTranslationPatterns(

@@ -128,6 +128,21 @@ internal object ManagerFrench {
         "自动旋转" to "Rotation automatique",
         "屏幕录制" to "Enregistrement d’écran",
         "小米互传" to "Mi Share",
+        "HyperOS 主题破解" to "Patch de thème HyperOS",
+        "已开启 · 主题、字体与小组件校验" to "Activé · vérifications des thèmes, polices et widgets",
+        "未开启" to "Désactivé",
+        "作用域状态" to "État des portées",
+        "系统框架" to "Framework système",
+        "主题壁纸" to "Thèmes",
+        "系统桌面" to "Écran d’accueil",
+        "已勾选" to "Accordé",
+        "未勾选" to "Non accordé",
+        "无法读取 LSPosed 作用域状态" to "Impossible de lire l’état des portées LSPosed",
+        "请到 LSPosed 勾选未授权的作用域；作用域变更后需重启对应应用，系统框架需重启设备。" to "Accordez les portées manquantes dans LSPosed. Redémarrez les applications concernées après toute modification ; le Framework système nécessite un redémarrage de l’appareil.",
+        "查看技术说明" to "Afficher les détails techniques",
+        "收起技术说明" to "Masquer les détails techniques",
+        "系统框架仅在主题校验期间临时放行 DRM；主题壁纸处理购买状态、折扣角标与大图标授权；智能助理处理付费小组件；旧版系统桌面处理付费桌面组件，新版 Flutter 桌面会自动跳过。" to "Le Framework système contourne le DRM uniquement pendant la validation du thème ; Thèmes gère les achats, les badges de réduction et les droits des grandes icônes ; App Vault gère les widgets payants ; l’ancien lanceur gère les widgets de bureau payants, tandis que le nouveau lanceur Flutter est ignoré automatiquement.",
+        "此开关独立于各应用的「圆角优化」开关。" to "Cet interrupteur est indépendant de l’option d’arrondi des coins de chaque application.",
     )
 
     val patterns = managerTranslationPatterns(

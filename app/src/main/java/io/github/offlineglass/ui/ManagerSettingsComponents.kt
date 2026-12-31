@@ -53,21 +53,27 @@ internal fun ManagerSettingsList(
     )
 }
 
-/** Re-reads an LSPosed scope indicator whenever the manager returns to the foreground. */
+/** Re-reads a lightweight value whenever the manager returns to the foreground. */
 @Composable
-internal fun rememberResumedScopeStatus(read: () -> String?): String? {
+internal fun <T> rememberResumedValue(read: () -> T): T {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var status by remember { mutableStateOf(read()) }
+    var value by remember { mutableStateOf(read()) }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                status = read()
+                value = read()
             }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    return status
+    return value
+}
+
+/** Re-reads an LSPosed scope indicator whenever the manager returns to the foreground. */
+@Composable
+internal fun rememberResumedScopeStatus(read: () -> String?): String? {
+    return rememberResumedValue(read)
 }
 
 /** Reusable LSPosed scope status banner shared across System Settings & System Framework pages. */

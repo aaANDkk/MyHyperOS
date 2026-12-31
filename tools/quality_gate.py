@@ -134,6 +134,25 @@ def check_translations() -> None:
                 f"translation pattern drift in {path.name}: "
                 f"{pattern_count} != {expected_patterns} ({base_path.name})"
             )
+    check_theme_crack_copy(base_keys)
+
+
+def check_theme_crack_copy(label_keys: set[str]) -> None:
+    """The theme-crack card exposes host scope state and help copy; all of it must be translated."""
+    path = UI_ROOT / "ThemeCrackUi.kt"
+    text = path.read_text(encoding="utf-8")
+    chinese_literals = {
+        match.group(1)
+        .replace("\\n", "\n")
+        .replace('\\"', '"')
+        .replace("\\\\", "\\")
+        .replace("\\$", "$")
+        for match in re.finditer(r'"((?:[^"\\]|\\.)*)"', text)
+        if re.search(r"[\u4e00-\u9fff]", match.group(1))
+    }
+    missing = sorted(chinese_literals - label_keys)
+    if missing:
+        fail(f"ThemeCrack UI copy missing translations: {missing[:5]}")
 
 
 def check_docs() -> None:

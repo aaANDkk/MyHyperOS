@@ -139,9 +139,7 @@ internal object SystemUiControlBlend {
                 val raw = args.args[0] as? FloatArray
                 if (raw?.size == 42) {
                     if (originalGlass[v]?.contentEquals(raw) != true) originalGlass[v] = raw.copyOf()
-                    if (SystemUiIslandExpanded.active(v)) {
-                        args.args[0] = islandBase(raw)
-                    } else if (controls.containsKey(v) && percent != 100) {
+                    if (controls.containsKey(v) && percent != 100) {
                         val adjusted = if (v.isSelected) raw else token(raw, percent, SystemUiButtonColors.lens(v))
                         scaledGlass[v] = adjusted
                         args.args[0] = adjusted
