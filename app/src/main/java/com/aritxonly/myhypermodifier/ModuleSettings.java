@@ -194,7 +194,7 @@ final class ModuleSettings {
             deviceModeOverride = LargeScreenDevicePolicy.normalizeOverride(
                     v.getInt("device_mode_override", LargeScreenDevicePolicy.AUTO));
 
-            // 4 SystemUI / AOD features
+            // 5 SystemUI / AOD features
             forceLockscreenClockColon = v.getBoolean("force_lockscreen_clock_colon", false);
             aodClockWeightEnabled = v.getBoolean("aod_clock_weight_enabled", false);
             aodClockWeight = Math.max(100, Math.min(700, Math.round(v.getFloat("aod_clock_weight", 400f))));

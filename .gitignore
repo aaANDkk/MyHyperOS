@@ -36,3 +36,13 @@ hs_err_pid*.log
 /trash/
 /local_apks/
 /preview/
+
+# Locally packaged reference modules; not part of the app source tree.
+/module/
+
+# Local AI audit output requested by the maintainer.
+/DeepSeek审计结果.md
+
+# Python tool caches
+__pycache__/
+*.pyc

@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 52
-        versionName = "2.1.1"
+        versionCode = 53
+        versionName = "2.1.2"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -522,4 +522,5 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    testImplementation("junit:junit:4.13.2")
 }

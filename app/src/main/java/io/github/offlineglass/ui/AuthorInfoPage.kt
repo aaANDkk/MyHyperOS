@@ -13,6 +13,7 @@ import io.github.offlineglass.R
 internal const val PROJECT_GITHUB_URL = "https://github.com/big-dictator/LiquidTab"
 internal const val XIAOMIHELPER_GITHUB_URL = "https://github.com/HowieHChen/XiaomiHelper"
 internal const val MYHYPEROS_GITHUB_URL = "https://github.com/aaANDkk/MyHyperOS"
+internal const val HYPERROUNDCORNERS_GITHUB_URL = "https://github.com/NEORUAA/HyperRoundCorners"
 
 @Composable
 internal fun AuthorInfoContent(miuix: Boolean = false) {
@@ -20,7 +21,7 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ProfileInfoCard(
             "bigdictator（原作者）",
-            "上游 LiquidTab 原作者，本项目完整保留其 Glasmio 连续圆角与 UI 架构。欢迎在酷安关注原作者动态。",
+            "上游 LiquidTab 原作者，本项目基于其 UI 架构与管理端组件继续开发。欢迎在酷安关注原作者动态。",
             R.drawable.module_author,
             AUTHOR_COOLAPK_URL,
             miuix,
@@ -28,8 +29,14 @@ internal fun AuthorInfoContent(miuix: Boolean = false) {
         InfoLinkCard(
             miuix,
             "上游项目 · LiquidTab (GitHub)",
-            "查看原作者 big-dictator 的 LiquidTab 开源项目（GPL-3.0）：Glasmio 连续圆角、桌面圆角内核、YouTube/闲鱼/美团底栏。",
+            "查看原作者 big-dictator 的 LiquidTab 开源项目（GPL-3.0）：Glasmio 连续圆角算法、桌面圆角框架、YouTube/闲鱼/美团底栏。",
             { uriHandler.openUri(PROJECT_GITHUB_URL) },
+        )
+        InfoLinkCard(
+            miuix,
+            "HyperRoundCorners (GitHub)",
+            "系统 G2 连续曲率由该独立模块原生渲染，本仓库不包含其代码。点击查看项目。",
+            { uriHandler.openUri(HYPERROUNDCORNERS_GITHUB_URL) },
         )
         InfoLinkCard(
             miuix,

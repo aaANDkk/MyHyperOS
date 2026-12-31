@@ -41,7 +41,6 @@ data class ManagerSettings(
     val miMarketTabEnabled: Map<String, Boolean>,
     val lastActivePackage: String?,
     val lastActiveTime: Long,
-    val assistantDesktopScalePercent: Int = 100,
     val appEntryLabels: Map<String, List<String>> = emptyMap(),
     val language: ManagerLanguage = ManagerLanguage.CHINESE,
     val douyinTopChannels: List<DouyinTopChannel> = emptyList(),
@@ -168,7 +167,6 @@ object LocalSettings {
             val independentMaterial = GlassMaterialMode.usesIndependentSettings(target.packageName)
             target.packageName to value.copy(
                 enabled = enabled,
-                sidebarGlasmio = false,
                 blurRadius = if (independentMaterial) value.blurRadius else global.blurRadius,
                 cornerRadiusPercent = 50f,
                 cornerSmoothing = if (systemUi) value.cornerSmoothing else global.cornerSmoothing,
@@ -202,7 +200,6 @@ object LocalSettings {
             installedPackages = installedPackages,
             installedVersions = knownVersions ?: versions,
             appConfigs = configs,
-            assistantDesktopScalePercent = p.assistantDesktopScalePercent(),
             appOverrides = overrides,
             miMarketTabEnabled = MI_MARKET_TAB_KEYS.associateWith { key ->
                 p.getBoolean(miMarketTabKey(key), true)
@@ -428,59 +425,6 @@ object LocalSettings {
             putInt("pending", remaining)
             putInt(ConfigContract.KEY_HIDDEN_MASK, next and 6)
         }
-    }
-
-    fun restoreAssistant(context: Context) = edit(context) {
-        putInt(ASSISTANT_BACKDROP_BLUR_PREFERENCE, 30)
-        putInt(ASSISTANT_WIDGET_TINT_PREFERENCE, 25)
-        putInt(ASSISTANT_DESKTOP_SCALE_PREFERENCE, 30)
-    }
-
-    // SecurityCenter sidebar hook was removed; keep signature for legacy UiActions compatibility.
-    internal fun setSidebarMode(context: Context, mode: SidebarMode) = Unit
-
-    fun restoreSidebar(context: Context) = edit(context) {
-        putFloat(SidebarGlassSettings.BLUR, 2f)
-        putFloat(SidebarGlassSettings.REFRACTION_RANGE, 25f)
-        putFloat(SidebarGlassSettings.REFRACTION_STRENGTH, 150f)
-    }
-
-    fun setAssistantBackdropBlur(context: Context, percent: Int) = edit(context) {
-        putInt(ASSISTANT_BACKDROP_BLUR_PREFERENCE, percent.coerceIn(0, 100))
-    }
-
-    fun setAssistantDesktopScale(context: Context, percent: Int) = edit(context) {
-        putInt(ASSISTANT_DESKTOP_SCALE_PREFERENCE, percent.coerceIn(0, 100))
-    }
-
-    fun assistantDesktopScaleForLauncher(context: Context): Int = 100
-
-    fun setAssistantWidgetTint(context: Context, percent: Int) = edit(context) {
-        putInt(ASSISTANT_WIDGET_TINT_PREFERENCE, percent.coerceIn(0, 100))
-    }
-
-    private fun sidebarGlassBlur(p: SharedPreferences): Float =
-        SidebarGlassSettings.blur(p.getFloat(SidebarGlassSettings.BLUR, SidebarGlassSettings.DEFAULT_BLUR))
-
-    private fun sidebarGlassRefractionRange(p: SharedPreferences): Float =
-        SidebarGlassSettings.refraction(p.getFloat(SidebarGlassSettings.REFRACTION_RANGE,
-            SidebarGlassSettings.DEFAULT_REFRACTION_RANGE))
-
-    fun setSidebarGlassBlur(context: Context, dp: Float) = edit(context) {
-        putFloat(SidebarGlassSettings.BLUR, SidebarGlassSettings.blur(dp))
-    }
-
-    fun setSidebarGlassRefractionRange(context: Context, dp: Float) = edit(context) {
-        putFloat(SidebarGlassSettings.REFRACTION_RANGE, SidebarGlassSettings.refraction(dp))
-    }
-
-    private fun sidebarGlassRefractionStrength(p: SharedPreferences): Float =
-        SidebarGlassSettings.strength(
-            p.getFloat(SidebarGlassSettings.REFRACTION_STRENGTH, SidebarGlassSettings.DEFAULT_REFRACTION_STRENGTH),
-        )
-
-    fun setSidebarGlassRefractionStrength(context: Context, percent: Float) = edit(context) {
-        putFloat(SidebarGlassSettings.REFRACTION_STRENGTH, SidebarGlassSettings.strength(percent))
     }
 
     /** Publishes the current complete configuration as one apply revision. */

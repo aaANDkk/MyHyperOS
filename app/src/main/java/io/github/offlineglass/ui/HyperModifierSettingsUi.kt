@@ -353,7 +353,7 @@ internal fun SystemUiBlurAndHeaderSection(
             val ambientEnabled = config.systemUiMediaAmbientLight || config.systemUiIslandAmbientLight
             HmSwitchItem(
                 title = "氛围光效",
-                summary = "为媒体通知启用流动氛围光效并严格匹配 Glasmio G2 圆角（超级岛保留系统原生光效，杜绝下拉小窗异常）",
+                summary = "为媒体通知启用流动氛围光效，并匹配系统当前连续圆角（超级岛保留系统原生光效，杜绝下拉小窗异常）",
                 checked = ambientEnabled,
             ) {
                 save(config.copy(systemUiMediaAmbientLight = it, systemUiIslandAmbientLight = it))

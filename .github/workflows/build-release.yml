@@ -57,6 +57,12 @@ jobs:
       - name: Grant gradlew execute permission
         run: chmod +x gradlew
 
+      - name: Run quality gate
+        run: python3 tools/quality_gate.py
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build Release APK
         shell: bash
         env:
@@ -112,6 +118,13 @@ jobs:
             ## MyHyperOS ${{ steps.apk.outputs.tag }}
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
+
+            ### v2.1.2 更新内容
+            - **项目整洁度收尾**：清理已移除的手机管家、互联服务与负一屏液态玻璃功能留下的死配置、死 UI 动作和过期翻译；同步 README、NOTICE、管理器页面与上游致谢文案，明确系统 G2 连续曲率由独立的 HyperRoundCorners 模块提供
+            - **翻译体系收敛**：移除约 300 条无引用的历史翻译 key，补齐英/德/法/葡等语言缺少的现用 key，并将五个语言表统一为同一 key 集合
+            - **质量门禁**：新增 `tools/quality_gate.py`，在 CI 构建前检查包名/目录一致性、废弃符号、翻译表一致性和文档状态
+            - **单元测试**：新增管理器翻译单元测试并在 CI 的 Release 构建前运行，覆盖多语言 key 对齐、空值、模式翻译与回退行为
+            - **依赖说明**：README 新增 HyperRoundCorners 安装前提与致谢，NOTICE 记录该独立模块的边界
 
             ### v2.1.1 更新内容
             - **彻底清理手机管家（`com.miui.securitycenter`）与互联服务（`com.milink.service`）全部残留 Hook 与入口**：

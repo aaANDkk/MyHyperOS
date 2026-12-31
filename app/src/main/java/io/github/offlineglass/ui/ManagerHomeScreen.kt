@@ -90,7 +90,7 @@ internal fun MiuixHome(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            "纯 Glasmio 连续圆角 · 保留系统原生材质",
+                            "HyperRoundCorners G2 连续圆角 · 原生材质增强",
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                         )
@@ -151,7 +151,8 @@ internal fun MiuixHomeSubpage(page: ManagerHomeSubpage, padding: PaddingValues) 
         when (page) {
             ManagerHomeSubpage.AUTHOR -> { item { AuthorInfoContent(miuix = true) } }
             ManagerHomeSubpage.ACKNOWLEDGEMENTS -> {
-                item { MiuixAcknowledgementCard("big-dictator / LiquidTab（上游原项目）", "本模块 MyHyperOS 基于 LiquidTab v3.0.2（GNU GPL v3），保留其 Glasmio 连续曲率圆角算法、系统界面圆角内核/安全中心适配框架、UI 组件以及 YouTube / 闲鱼 / 美团底栏优化。点击查看上游项目。", PROJECT_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("big-dictator / LiquidTab（上游原项目）", "本模块 MyHyperOS 基于 LiquidTab v3.0.2（GNU GPL v3），复用其管理端 UI、第三方底栏与系统适配框架；系统 G2 连续曲率由 HyperRoundCorners 原生提供。点击查看上游项目。", PROJECT_GITHUB_URL) }
+                item { MiuixAcknowledgementCard("HyperRoundCorners", "系统 G2 连续曲率由该独立模块原生渲染，本仓库不包含其代码。点击查看项目。", HYPERROUNDCORNERS_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("AritxOnly / HyperModifier（上游致谢）", "感谢 AritxOnly 的 HyperModifier（GNU GPL v3），本模块合并了其 HyperGlassify 第三方应用悬浮底栏优化以及 5 项系统界面增强（锁屏 24 小时强制冒号、息屏时钟字重、锁屏快捷方式官方原生柔光玻璃、锁屏/悬浮通知底部间距）。点击查看上游项目。", HYPERMODIFIER_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("ColdP / HyperChanger（上游致谢）", "感谢 ColdP (btm_m) 的 HyperChanger（AGPL-3.0-or-later），本模块引入了其 15 款扩展第三方应用底栏优化引擎（TIM、网易云音乐、微博、Apple Music、Reddit、小米商城、小米钱包、瑞幸咖啡、腾讯会议、抖省省、Instagram、X、Pinterest、GitHub、招商银行）。点击查看上游项目。", HYPERCHANGER_GITHUB_URL) }
                 item { MiuixAcknowledgementCard("HowieHChen / XiaomiHelper（上游致谢）", "感谢 HowieHChen 的 XiaomiHelper（GNU GPL v3），本模块合并了其媒体通知与超级岛氛围光效及 HSV 12 色相桶优化取色算法。点击查看上游项目。", XIAOMIHELPER_GITHUB_URL) }

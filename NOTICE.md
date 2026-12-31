@@ -83,3 +83,12 @@ for its dependencies and separate symbol asset terms. Demo fonts and wallpapers 
 ## HyperChanger third-party bottom navigation
 
 The 15 additional third-party bottom-navigation adaptations (`btm.m.liquidglass.*`: TIM, NetEase CloudMusic, Weibo, Apple Music, Reddit, Xiaomi Store, Xiaomi Wallet, Luckin Coffee, Tencent Meeting, DouShengSheng, Instagram, X, Pinterest, GitHub, CMB Bank) are adapted from [ColdP/HyperChanger](https://github.com/ColdP/HyperChanger), Copyright 2026 btm_m, licensed under AGPL-3.0-or-later. Upstream copyright and license headers are preserved in the adapted files.
+
+## HyperRoundCorners
+
+System G2 continuous corners are rendered by the separate
+[NEORUAA/HyperRoundCorners](https://github.com/NEORUAA/HyperRoundCorners)
+LSPosed module. MyHyperOS only publishes corner-radius scaling and related
+SystemUI effects; it does not bundle or redistribute HyperRoundCorners code.
+See the HyperRoundCorners repository for its current installation
+instructions and license terms.

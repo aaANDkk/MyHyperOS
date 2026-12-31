@@ -5,12 +5,13 @@ import android.content.SharedPreferences
 
 /**
  * Clean manager-side state and persistence for merged HyperModifier features:
- * - 4 SystemUI / AOD features (24h lockscreen colon, AOD clock weight, stock soft-glass shortcuts, notification bottom spacing)
+ * - 5 SystemUI / AOD features (24h lockscreen colon, AOD clock weight, stock soft-glass shortcuts,
+ *   lockscreen notification bottom spacing, heads-up notification bottom spacing)
  * - All HyperModifier third-party bottom bars (excluding Meituan & Xianyu, which use LiquidTab)
  */
 data class HyperModifierPrefs(
     val moduleHooksEnabled: Boolean = true,
-    // 4 SystemUI / AOD features
+    // 5 SystemUI / AOD features
     val forceLockscreenClockColon: Boolean = false,
     val aodClockWeightEnabled: Boolean = false,
     val aodClockWeight: Float = 400f,

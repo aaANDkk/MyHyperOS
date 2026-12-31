@@ -62,7 +62,7 @@ internal object SystemSettingsHook {
     private val modResLock = Any()
     private val inModuleResLoad = ThreadLocal<Boolean>()
 
-    // Exact drawable resource names in `com.android.settings` matching our 50 bundled vector icons
+    // Exact drawable resource names in `com.android.settings` matching our 51 bundled vector icons
     // (plus `ic_lsposed` used for the injected homepage manager entry).
     // On tablets (`isPad == true`), `ic_my_device` automatically resolves to `ic_my_device_pad`.
     private val ICON_RESOURCE_NAMES = listOf(

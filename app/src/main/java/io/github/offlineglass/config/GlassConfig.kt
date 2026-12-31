@@ -70,7 +70,6 @@ data class GlassConfig(
     val homeNativeFolderBlur: Float = 100f,
     val homeNativeWidgetBlur: Float = 100f,
     val homeWidgetTintStrength: Float = 0f,
-    val sidebarLegacyHighlightPercent: Float = 100f,
     val homeGlassTintOpacity: Float = 10.35244f,
     val homeGlassBlurRadius: Float = 0f,
     /** Dock outer margins only: 0 touches the screen edge, 100 preserves the native maximum. */
@@ -171,14 +170,6 @@ data class GlassConfig(
     val topGradientBlurEnabled: Boolean = false,
     /** Live device dark state, stamped by the module-side provider. */
     val systemDark: Boolean = false,
-    /** Percentage of the full-page blur requested by the native assistant. */
-    val assistantDesktopScalePercent: Int = 100,
-    val assistantBackdropBlurPercent: Int = 100,
-    val assistantWidgetTintPercent: Int = 24,
-    val sidebarGlasmio: Boolean = false,
-    val sidebarGlassBlurDp: Float = SidebarGlassSettings.DEFAULT_BLUR,
-    val sidebarGlassRefractionRangeDp: Float = SidebarGlassSettings.DEFAULT_REFRACTION_RANGE,
-    val sidebarGlassRefractionStrengthPercent: Float = SidebarGlassSettings.DEFAULT_REFRACTION_STRENGTH,
 ) {
     internal val glasmioFace = GlasmioFace(
         glasmioTransparency, glasmioDiffusionFill, glasmioBlendWeight, glasmioDarkRollOff, glasmioBlurRadius,
@@ -239,12 +230,6 @@ data class GlassConfig(
         // MyHyperOS: pure Glasmio continuous corners with Xiaomi native materials only.
         outlineEnabled = outlineEnabled || (packageName.isNotEmpty() && activeGlasmioFace != null &&
             !GlassMaterialMode.usesIndependentSettings(packageName)),
-        assistantDesktopScalePercent = 100,
-        assistantBackdropBlurPercent = 100,
-        assistantWidgetTintPercent = assistantWidgetTintPercent.coerceIn(0, 100),
-        sidebarGlassBlurDp = SidebarGlassSettings.blur(sidebarGlassBlurDp),
-        sidebarGlassRefractionRangeDp = SidebarGlassSettings.refraction(sidebarGlassRefractionRangeDp),
-        sidebarGlassRefractionStrengthPercent = SidebarGlassSettings.strength(sidebarGlassRefractionStrengthPercent),
         douyinCollapseSeconds = douyinCollapseSeconds.coerceIn(15, 120),
         hongguoCollapseSeconds = hongguoCollapseSeconds.coerceIn(15, 120),
         douyinTopBar = true,
@@ -293,7 +278,6 @@ data class GlassConfig(
         homeDockHeightPercent = if (homeDockHeightPercent.isFinite()) homeDockHeightPercent.coerceIn(75f, 130f) else 100f,
         homeDockRadiusPercent = if (homeDockRadiusPercent.isFinite()) homeDockRadiusPercent.coerceIn(0f, 200f) else 100f,
         homeWidgetTintStrength = if (homeWidgetTintStrength.isFinite()) homeWidgetTintStrength.coerceIn(0f, 100f) else 100f,
-        sidebarLegacyHighlightPercent = if (sidebarLegacyHighlightPercent.isFinite()) sidebarLegacyHighlightPercent.coerceIn(0f, MAX_SIDEBAR_LEGACY_HIGHLIGHT_PERCENT) else 100f,
             homeGlassTintOpacity = if (homeGlassTintOpacity.isFinite()) homeGlassTintOpacity.coerceIn(0f, 100f) else 8f,
             homeGlassBlurRadius = if (homeGlassBlurRadius.isFinite()) homeGlassBlurRadius.coerceIn(0f, 16f) else 0f,
         homeLargeFolderRadiusPercent = if (homeLargeFolderRadiusPercent.isFinite()) homeLargeFolderRadiusPercent.coerceIn(0f, 200f) else 100f,
@@ -339,13 +323,6 @@ data class GlassConfig(
         putFloat(ConfigContract.KEY_TAB_WIDTH, value.tabWidth)
         putFloat(ConfigContract.KEY_BOTTOM_PADDING, value.bottomPadding)
         putFloat(ConfigContract.KEY_BLUR_RADIUS, value.blurRadius)
-        putInt(ConfigContract.KEY_ASSISTANT_DESKTOP_SCALE_PERCENT, value.assistantDesktopScalePercent)
-        putInt(ConfigContract.KEY_ASSISTANT_BACKDROP_BLUR_PERCENT, value.assistantBackdropBlurPercent)
-        putInt(ConfigContract.KEY_ASSISTANT_WIDGET_TINT_PERCENT, value.assistantWidgetTintPercent)
-        putBoolean(SidebarGlassSettings.GLASMIO, value.sidebarGlasmio)
-        putFloat(SidebarGlassSettings.BLUR, value.sidebarGlassBlurDp)
-        putFloat(SidebarGlassSettings.REFRACTION_RANGE, value.sidebarGlassRefractionRangeDp)
-        putFloat(SidebarGlassSettings.REFRACTION_STRENGTH, value.sidebarGlassRefractionStrengthPercent)
         putFloat(ConfigContract.KEY_SYSTEM_UI_BLUR_FRACTION, value.systemUiBlurFraction)
         putFloat(ConfigContract.KEY_SYSTEM_UI_GLASS_STRENGTH, value.systemUiGlassStrength)
         putFloat(ConfigContract.KEY_SYSTEM_UI_SHADE_GLASS_STRENGTH, value.systemUiShadeGlassStrength)
@@ -397,7 +374,6 @@ data class GlassConfig(
         putFloat(ConfigContract.KEY_HOME_NATIVE_FOLDER_BLUR, value.homeNativeFolderBlur)
         putFloat(ConfigContract.KEY_HOME_NATIVE_WIDGET_BLUR, value.homeNativeWidgetBlur)
         putFloat(ConfigContract.KEY_HOME_WIDGET_TINT_STRENGTH, value.homeWidgetTintStrength)
-        putFloat(ConfigContract.KEY_HOME_GLASS_HIGHLIGHT_STRENGTH, value.sidebarLegacyHighlightPercent)
         putFloat(ConfigContract.KEY_HOME_GLASS_TINT_OPACITY, value.homeGlassTintOpacity)
         putFloat(ConfigContract.KEY_HOME_GLASS_BLUR_RADIUS, value.homeGlassBlurRadius)
         putFloat(ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT, value.homeDockHeightPercent)
@@ -491,7 +467,6 @@ data class GlassConfig(
         const val DEFAULT_FUSION_PREVIEW_COUNT = 0
         const val MAX_SHADE_STRENGTH = 5f
         const val MAX_SHADE_RANGE = 3f
-        const val MAX_SIDEBAR_LEGACY_HIGHLIGHT_PERCENT = 200f
         const val MAX_HOME_GLASS_REFRACTION_PERCENT = 500f
         const val MAX_SYSTEM_UI_EXTRA_BLUR_RADIUS = 100f
         const val DEFAULT_GLASMIO_BAR_HEIGHT = 58f
@@ -515,15 +490,6 @@ data class GlassConfig(
                 tabWidth = bundle.getFloat(ConfigContract.KEY_TAB_WIDTH, 76f),
                 bottomPadding = bundle.getFloat(ConfigContract.KEY_BOTTOM_PADDING, 12f),
                 blurRadius = bundle.getFloat(ConfigContract.KEY_BLUR_RADIUS, 2f),
-                assistantDesktopScalePercent = bundle.getInt(ConfigContract.KEY_ASSISTANT_DESKTOP_SCALE_PERCENT, 100),
-                assistantBackdropBlurPercent = bundle.getInt(ConfigContract.KEY_ASSISTANT_BACKDROP_BLUR_PERCENT, 100),
-                assistantWidgetTintPercent = bundle.getInt(ConfigContract.KEY_ASSISTANT_WIDGET_TINT_PERCENT, 24),
-                sidebarGlasmio = bundle.getBoolean(SidebarGlassSettings.GLASMIO, false),
-                sidebarGlassBlurDp = bundle.getFloat(SidebarGlassSettings.BLUR, SidebarGlassSettings.DEFAULT_BLUR),
-                sidebarGlassRefractionRangeDp = bundle.getFloat(SidebarGlassSettings.REFRACTION_RANGE,
-                    SidebarGlassSettings.DEFAULT_REFRACTION_RANGE),
-                sidebarGlassRefractionStrengthPercent = bundle.getFloat(SidebarGlassSettings.REFRACTION_STRENGTH,
-                    SidebarGlassSettings.DEFAULT_REFRACTION_STRENGTH),
                 systemUiBlurFraction = bundle.getFloat(ConfigContract.KEY_SYSTEM_UI_BLUR_FRACTION, 1f),
                 systemUiGlassStrength = bundle.getFloat(ConfigContract.KEY_SYSTEM_UI_GLASS_STRENGTH, 1f),
                 systemUiShadeGlassStrength = bundle.getFloat(ConfigContract.KEY_SYSTEM_UI_SHADE_GLASS_STRENGTH,
@@ -576,7 +542,6 @@ data class GlassConfig(
                 homeNativeFolderBlur = bundle.getFloat(ConfigContract.KEY_HOME_NATIVE_FOLDER_BLUR, 100f),
                 homeNativeWidgetBlur = bundle.getFloat(ConfigContract.KEY_HOME_NATIVE_WIDGET_BLUR, 100f),
                 homeWidgetTintStrength = bundle.getFloat(ConfigContract.KEY_HOME_WIDGET_TINT_STRENGTH, 100f),
-                sidebarLegacyHighlightPercent = bundle.getFloat(ConfigContract.KEY_HOME_GLASS_HIGHLIGHT_STRENGTH, 100f),
                 homeGlassTintOpacity = bundle.getFloat(ConfigContract.KEY_HOME_GLASS_TINT_OPACITY, 8f),
                 homeGlassBlurRadius = bundle.getFloat(ConfigContract.KEY_HOME_GLASS_BLUR_RADIUS, 0f),
                 homeDockHeightPercent = bundle.getFloat(ConfigContract.KEY_HOME_DOCK_HEIGHT_PERCENT, 100f),

@@ -3,9 +3,6 @@ package io.github.offlineglass.config
 import android.net.Uri
 
 object ConfigContract {
-    const val KEY_ASSISTANT_DESKTOP_SCALE_PERCENT = "assistant_desktop_scale_percent"
-    const val KEY_ASSISTANT_BACKDROP_BLUR_PERCENT = "assistant_backdrop_blur_percent"
-    const val KEY_ASSISTANT_WIDGET_TINT_PERCENT = "assistant_widget_tint_percent"
     const val KEY_SYSTEM_UI_BLUR_FRACTION = "systemui_blur_fraction"
     const val KEY_SYSTEM_UI_GLASS_STRENGTH = "systemui_glass_strength"
     const val KEY_SYSTEM_UI_SHADE_GLASS_STRENGTH = "systemui_shade_glass_strength"
@@ -54,7 +51,6 @@ object ConfigContract {
     const val KEY_HOME_FOLDER_REFRACTION_PERCENT = "home_folder_refraction_percent"
     const val KEY_HOME_GLASS_REFRACTION_PERCENT = "home_glass_refraction_percent"
     const val KEY_HOME_WIDGET_TINT_STRENGTH = "home_widget_tint_strength"
-    const val KEY_HOME_GLASS_HIGHLIGHT_STRENGTH = "home_glass_highlight_strength"
     const val KEY_HOME_GLASS_TINT_OPACITY = "home_glass_tint_opacity"
     const val KEY_HOME_GLASS_BLUR_RADIUS = "home_glass_blur_radius"
     const val KEY_HOME_DOCK_ENABLED = "home_dock_enabled"

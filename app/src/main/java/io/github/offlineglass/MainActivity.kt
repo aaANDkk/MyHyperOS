@@ -108,33 +108,6 @@ class MainActivity : ComponentActivity() {
             LocalSettings.setAppConfig(this, packageName, config)
             refresh()
         },
-        restoreAssistant = { LocalSettings.restoreAssistant(this); refresh() },
-        restoreSidebar = { LocalSettings.restoreSidebar(this); refresh() },
-        setSidebarMode = { LocalSettings.setSidebarMode(this, it); refresh() },
-        setAssistantDesktopScale = { percent ->
-            LocalSettings.setAssistantDesktopScale(this, percent)
-            refresh()
-        },
-        setAssistantWidgetTint = { percent ->
-            LocalSettings.setAssistantWidgetTint(this, percent)
-            refresh()
-        },
-        setSidebarGlassBlur = { dp ->
-            LocalSettings.setSidebarGlassBlur(this, dp)
-            refresh()
-        },
-        setSidebarGlassRefractionRange = { dp ->
-            LocalSettings.setSidebarGlassRefractionRange(this, dp)
-            refresh()
-        },
-        setSidebarGlassRefractionStrength = { percent ->
-            LocalSettings.setSidebarGlassRefractionStrength(this, percent)
-            refresh()
-        },
-        setAssistantBackdropBlur = { percent ->
-            LocalSettings.setAssistantBackdropBlur(this, percent)
-            refresh()
-        },
         clearAppConfig = { packageName -> LocalSettings.clearAppConfig(this, packageName); refresh() },
         applyChanges = {
             LocalSettings.applyChanges(this)
