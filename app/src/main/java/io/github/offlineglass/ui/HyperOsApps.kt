@@ -12,7 +12,6 @@ internal object HyperOsApps {
     private const val launcher = XiaomiSystemTargets.LAUNCHER_PACKAGE
     val systemPackages = listOf(
         "com.android.systemui",
-        "com.miui.securitycenter",
     )
     val liquidTabThirdPartyPackages = listOf(
         "com.google.android.youtube",

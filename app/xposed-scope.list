@@ -2,9 +2,7 @@ system
 com.android.systemui
 miui.systemui.plugin
 com.miui.home
-com.miui.securitycenter
 com.android.settings
-com.milink.service
 com.android.thememanager
 com.miui.personalassistant
 com.google.android.youtube

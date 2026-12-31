@@ -28,12 +28,10 @@ import btm.m.os4.systemuihook.HyperChangerSettingsStore
 import io.github.offlineglass.BuildConfig
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.config.ManagerSettings
-import io.github.offlineglass.hook.adapters.securitycenter.SECURITY_KEY
 import io.github.offlineglass.targets.AppCatalog
 import io.github.offlineglass.targets.TargetSpec
 import io.github.offlineglass.ui.ManagerArrowPreference as ArrowPreference
 import io.github.offlineglass.ui.ManagerStyleCard as Card
-import io.github.offlineglass.ui.ManagerStyleSwitchPreference as SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -96,18 +94,6 @@ internal fun MiuixApps(
                     val target = AppCatalog.uiTargets.firstOrNull { it.key == key.substringBefore('/') }
                     if (target != null) {
                         when {
-                            key == SECURITY_KEY -> ManagerSettingsList(padding) {
-                                item {
-                                    Card(Modifier.fillMaxWidth(), allowTilt = false) {
-                                        SwitchPreference(
-                                            title = "侧边栏 Glasmio 连续圆角",
-                                            summary = "为手机管家 / 安全助手的小窗侧边栏应用 Glasmio 连续曲率圆角，完整保留小米原生液态玻璃材质。",
-                                            checked = settings.appEnabled[target.packageName] != false,
-                                            onCheckedChange = { actions.setAppEnabled(target.packageName, it) },
-                                        )
-                                    }
-                                }
-                            }
                             BuildConfig.INCLUDE_SYSTEM_UI && target.key == "systemui" ->
                                 MiuixSystemUiSettings(target, settings, padding, actions, SystemUiSection.forRoute(key), openDetail)
                             target.packageName in HyperOsApps.liquidTabThirdPartyPackages ->
@@ -336,7 +322,7 @@ private fun MiuixSystemUiSettings(
         item(key = "systemui_hrc_note") {
             Card(Modifier.fillMaxWidth(), allowTilt = false) {
                 ManagerMiuixText(
-                    "系统圆角、超级岛、锁屏、融合设备中心与侧边栏的 G2 连续曲率已交由底层 HyperRoundCorners 原生渲染；以下仅保留自定义圆角半径大小缩放（自动输出原生 RoundRect 兼容底层曲率）。",
+                    "系统圆角、超级岛与锁屏的 G2 连续曲率已交由底层 HyperRoundCorners 原生渲染，且已移除手机管家与互联进程 Hook；以下仅保留自定义圆角半径大小缩放（自动输出原生 RoundRect 兼容底层曲率）。",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 13.sp,

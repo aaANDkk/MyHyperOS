@@ -369,7 +369,7 @@ internal object SystemUiGlass {
     @Volatile private var configGeneration = 0
     val currentConfigGeneration: Int get() = configGeneration
 
-    /** Syncs SystemUI config inside external Fusion processes (`com.milink.service:ui`, `com.xiaomi.smarthome`). */
+    /** Placeholder kept for compatibility after removing external Fusion process hooks. */
     fun syncExternalConfig(value: GlassConfig?) {
         config = value
         configGeneration++

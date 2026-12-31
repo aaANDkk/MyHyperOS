@@ -168,15 +168,7 @@ object LocalSettings {
             val independentMaterial = GlassMaterialMode.usesIndependentSettings(target.packageName)
             target.packageName to value.copy(
                 enabled = enabled,
-                sidebarGlasmio = target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE &&
-                    p.getBoolean(SidebarGlassSettings.GLASMIO, false),
-                sidebarGlassBlurDp = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
-                    sidebarGlassBlur(p) else value.sidebarGlassBlurDp,
-                sidebarGlassRefractionRangeDp = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
-                    sidebarGlassRefractionRange(p) else value.sidebarGlassRefractionRangeDp,
-                sidebarGlassRefractionStrengthPercent = if (target.packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE)
-                    sidebarGlassRefractionStrength(p)
-                    else value.sidebarGlassRefractionStrengthPercent,
+                sidebarGlasmio = false,
                 blurRadius = if (independentMaterial) value.blurRadius else global.blurRadius,
                 cornerRadiusPercent = 50f,
                 cornerSmoothing = if (systemUi) value.cornerSmoothing else global.cornerSmoothing,
@@ -273,15 +265,6 @@ object LocalSettings {
             solidBarEnabled = if (independentMaterial) config.solidBarEnabled else solidBarEnabled,
             outlineEnabled = if (systemUi) config.outlineEnabled else outlineEnabled,
         ).normalized(canonicalPackage)
-        if (canonicalPackage == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE) {
-            return resolved.copy(
-                assistantWidgetTintPercent = p.assistantWidgetTintPercent(),
-                sidebarGlasmio = p.getBoolean(SidebarGlassSettings.GLASMIO, false),
-                sidebarGlassBlurDp = sidebarGlassBlur(p),
-                sidebarGlassRefractionRangeDp = sidebarGlassRefractionRange(p),
-                sidebarGlassRefractionStrengthPercent = sidebarGlassRefractionStrength(p),
-            )
-        }
         return resolved
     }
 
@@ -453,11 +436,8 @@ object LocalSettings {
         putInt(ASSISTANT_DESKTOP_SCALE_PREFERENCE, 30)
     }
 
-    // The list switch remembers the last non-native recipe when toggled back on.
-    internal fun setSidebarMode(context: Context, mode: SidebarMode) = edit(context) {
-        putBoolean("app_${io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE}", mode != SidebarMode.NATIVE)
-        if (mode != SidebarMode.NATIVE) putBoolean(SidebarGlassSettings.GLASMIO, mode == SidebarMode.GLASMIO)
-    }
+    // SecurityCenter sidebar hook was removed; keep signature for legacy UiActions compatibility.
+    internal fun setSidebarMode(context: Context, mode: SidebarMode) = Unit
 
     fun restoreSidebar(context: Context) = edit(context) {
         putFloat(SidebarGlassSettings.BLUR, 2f)
@@ -890,16 +870,6 @@ object LocalSettings {
             }
 
     fun publishConfig(context: Context, packageName: String) {
-        if (packageName == "com.android.systemui" && io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI) {
-            val snapshot = configSnapshot(context, packageName)
-            for (owner in listOf("com.milink.service", "com.xiaomi.smarthome")) {
-                context.sendBroadcast(
-                    Intent(ConfigContract.ACTION_CONFIG_RESPONSE)
-                        .setPackage(owner)
-                        .putExtras(snapshot),
-                )
-            }
-        }
         val spec = AppCatalog.forPackage(packageName) ?: return
         val targets = buildList {
             add(spec.packageName)

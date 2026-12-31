@@ -1,9 +1,6 @@
 package io.github.offlineglass.ui
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -12,7 +9,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.offlineglass.config.ManagerSettings
 import io.github.offlineglass.targets.TargetSpec
-import java.util.concurrent.atomic.AtomicBoolean
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 
@@ -48,21 +44,8 @@ private fun RestartIcon(onClick: () -> Unit) {
     }
 }
 
-private val securityRestartPending = AtomicBoolean()
-
 private fun restartHyperOsApp(context: Context, target: TargetSpec) {
-    when (target.packageName) {
-        "com.android.systemui" -> requestSystemUiRestart(context)
-        "com.miui.securitycenter" -> {
-            if (!securityRestartPending.compareAndSet(false, true)) return
-            val app = context.applicationContext
-            Thread({
-                val result = restartWithRoot(app, target.packageName, target.displayName)
-                Handler(Looper.getMainLooper()).post {
-                    securityRestartPending.set(false)
-                    Toast.makeText(app, result, Toast.LENGTH_SHORT).show()
-                }
-            }, "MyHyperOS-SecurityReload").start()
-        }
+    if (target.packageName == "com.android.systemui") {
+        requestSystemUiRestart(context)
     }
 }

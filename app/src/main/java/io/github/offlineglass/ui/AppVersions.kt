@@ -10,7 +10,6 @@ private val supportedVersions = mapOf(
     "tv.danmaku.bili" to "9.24.0", // 哔哩哔哩
     "com.android.systemui" to "17.03.260226.r", // 系统界面
     "com.miui.personalassistant" to "25.41.91.00-11202016", // 智能助理
-    "com.miui.securitycenter" to "13.8.6-261127.0.1", // 手机管家
     "com.bilibili.app.in" to "6.10.0", // 哔哩哔哩国际版
     "com.sankuai.meituan.takeoutnew" to "8.88.3", // 美团外卖
     "com.sankuai.meituan" to "12.71.402", // 美团

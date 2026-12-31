@@ -6,7 +6,6 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.ViewGroup
 import io.github.offlineglass.hook.adapters.TargetAdapterRegistry
-import io.github.offlineglass.hook.adapters.systemui.FusionProcessReload
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
@@ -18,21 +17,8 @@ class HookEntry {
     fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (!XiaomiSystemTargets.isAvailable(lpparam.packageName)) return
         if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI &&
+            lpparam.packageName == "com.android.systemui" && lpparam.processName == lpparam.packageName &&
             XiaomiSystemTargets.isAvailable("com.android.systemui")) {
-            val miHome = lpparam.packageName == FusionProcessReload.MI_HOME && lpparam.processName == lpparam.packageName
-            val fusionService = lpparam.packageName == FusionProcessReload.MI_LINK && lpparam.processName == FusionProcessReload.MI_LINK_UI
-            if (miHome || fusionService) {
-                runCatching { FusionProcessReload.install(lpparam.packageName, lpparam.processName) }
-                    .onFailure { XposedBridge.log("MyHyperOS fusion reload contract unavailable: $it") }
-            }
-            if (fusionService) return
-        }
-        if (lpparam.packageName == "com.miui.securitycenter") {
-            // SecurityCenter sidebar smooth corners are handled natively by HyperRoundCorners.
-            return
-        }
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI &&
-            lpparam.packageName == "com.android.systemui" && lpparam.processName == lpparam.packageName) {
             io.github.offlineglass.hook.adapters.systemui.SystemUiBootstrap.install(lpparam.classLoader)
             return
         }

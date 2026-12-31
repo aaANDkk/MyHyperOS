@@ -5,7 +5,7 @@ import android.os.Process
 import io.github.offlineglass.BuildConfig
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
-/** These adapters target Xiaomi system software (SystemUI & SecurityCenter). */
+/** This adapter targets Xiaomi system software (SystemUI). */
 internal object XiaomiSystemTargets {
     const val LAUNCHER_PACKAGE = "com.miui.home"
 
@@ -17,13 +17,11 @@ internal object XiaomiSystemTargets {
 
     fun isAvailable(packageName: String): Boolean = when (packageName) {
         "com.android.systemui" -> BuildConfig.INCLUDE_SYSTEM_UI && hasXiaomiLauncher()
-        "com.miui.securitycenter" -> hasXiaomiLauncher()
         else -> true
     }
 
     fun isVisibleInManager(target: TargetSpec, installedPackages: Set<String>): Boolean = when (target.packageName) {
         "com.android.systemui" -> BuildConfig.INCLUDE_SYSTEM_UI && LAUNCHER_PACKAGE in installedPackages
-        "com.miui.securitycenter" -> target.packageName in installedPackages
         else -> target.alwaysShowInManager || target.packageName in installedPackages
     }
 

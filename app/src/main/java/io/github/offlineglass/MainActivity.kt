@@ -162,7 +162,6 @@ class MainActivity : ComponentActivity() {
      * only when it comes from our fixed catalog.
      */
     private fun stopTargetAfterSwitch(packageName: String) {
-        if (packageName == io.github.offlineglass.hook.adapters.securitycenter.SECURITY_PACKAGE) return
         if (io.github.offlineglass.targets.AppCatalog.forPackage(packageName) == null) return
         sendBroadcast(
             android.content.Intent(AppMasterSwitchReceiver.ACTION_DISABLE_APP)

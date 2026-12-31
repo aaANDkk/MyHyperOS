@@ -21,18 +21,6 @@ object ModernSettingsBridge {
         service?.scope?.let { if ("com.android.systemui" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"
 
-    internal fun deviceCenterScopeStatus(): String = runCatching {
-        service?.scope?.let { scope ->
-            listOf("com.milink.service", "com.xiaomi.smarthome").joinToString { owner ->
-                "$owner=${if (owner in scope) "granted" else "absent"}"
-            }
-        }
-    }.getOrNull() ?: "unavailable"
-
-    internal fun sidebarScopeStatus(): String = runCatching {
-        service?.scope?.let { if ("com.miui.securitycenter" in it) "granted" else "absent" }
-    }.getOrNull() ?: "unavailable"
-
     internal fun systemFrameworkScopeStatus(): String = runCatching {
         service?.scope?.let { if ("system" in it || "android" in it) "granted" else "absent" }
     }.getOrNull() ?: "unavailable"

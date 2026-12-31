@@ -5,7 +5,6 @@ internal object TargetSpecRegistry {
     val all: List<TargetSpec> = listOfNotNull(
         if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI)
             io.github.offlineglass.hook.adapters.systemui.targetSpec else null,
-        io.github.offlineglass.hook.adapters.securitycenter.targetSpec,
         io.github.offlineglass.hook.adapters.youtube.targetSpec,
         io.github.offlineglass.hook.adapters.xianyu.targetSpec,
         io.github.offlineglass.hook.adapters.meituan_main.targetSpec,
