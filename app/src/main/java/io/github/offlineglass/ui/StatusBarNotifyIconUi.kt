@@ -1,6 +1,5 @@
 package io.github.offlineglass.ui
 
-import android.content.pm.ApplicationInfo
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -316,7 +315,12 @@ internal fun StatusBarNotifyIconRulesPage(padding: PaddingValues) {
             }
             val pm = context.packageManager
             val installed = runCatching {
-                pm.getInstalledApplications(0).map(ApplicationInfo::packageName).toSet()
+                buildSet {
+                    pm.getInstalledApplications(0).forEach { appInfo ->
+                        add(appInfo.packageName)
+                        AnipRuleRepository.stripBuildVariantSuffix(appInfo.packageName)?.let(::add)
+                    }
+                }
             }.getOrDefault(emptySet())
             val all = AnipRuleRepository.allEntries().sortedWith(
                 compareByDescending<AnipIconEntry> { it.packageName in installed }

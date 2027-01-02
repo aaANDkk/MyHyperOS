@@ -560,8 +560,11 @@ internal object StatusBarNotifyIconHook {
 
         val pkgName = resolveRealPackageName(sbn)
         val rule = if (current.iconRuleFix) AnipRuleRepository.getEntry(pkgName) else null
-        val ruleEnabled = rule != null && current.isPackageRuleEnabled(pkgName)
-        val forceOverlay = ruleEnabled && current.isPackageOverlay(pkgName, rule!!.defaultOverlay)
+        val ruleKey = rule?.packageName ?: pkgName
+        val ruleEnabled = rule != null &&
+            current.isPackageRuleEnabled(pkgName) &&
+            current.isPackageRuleEnabled(ruleKey)
+        val forceOverlay = ruleEnabled && current.isPackageOverlay(ruleKey, rule!!.defaultOverlay)
 
         // 2. Ultra-fast path: ANIP force-overlay skips loadDrawable + grayscale scanning entirely!
         if (forceOverlay) {
@@ -921,8 +924,11 @@ internal object StatusBarNotifyIconHook {
         val rawDrawable = loadIconDrawableSafely(context, smallIcon, pkgName) ?: return null
         val isGrayscale = ContrastBitmapHelper.isGrayscaleIcon(context, rawDrawable, current.useSystemInversion)
         val rule = if (current.iconRuleFix) AnipRuleRepository.getEntry(pkgName) else null
-        val useRule = rule != null && current.isPackageRuleEnabled(pkgName) &&
-            (!isGrayscale || current.isPackageOverlay(pkgName, rule.defaultOverlay))
+        val ruleKey = rule?.packageName ?: pkgName
+        val useRule = rule != null &&
+            current.isPackageRuleEnabled(pkgName) &&
+            current.isPackageRuleEnabled(ruleKey) &&
+            (!isGrayscale || current.isPackageOverlay(ruleKey, rule.defaultOverlay))
         val glyphDrawable: Drawable = if (useRule) {
             val bmp = AnipRuleRepository.getBitmap(rule!!)
             if (bmp != null) BitmapDrawable(context.resources, bmp) else rawDrawable

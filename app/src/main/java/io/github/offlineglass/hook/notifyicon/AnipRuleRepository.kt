@@ -61,9 +61,37 @@ internal object AnipRuleRepository {
     private val bitmapCache = LruCache<String, Bitmap>(64)
     private val statusBarIconCache = LruCache<String, Icon>(96)
 
+    private val BUILD_VARIANT_SUFFIXES = arrayOf(
+        ".dev",
+        ".debug",
+        ".beta",
+        ".alpha",
+        ".canary",
+        ".nightly",
+        ".preview",
+        ".test",
+    )
+
     fun allEntries(): List<AnipIconEntry> = entriesByPackage.values.toList()
 
-    fun getEntry(packageName: String): AnipIconEntry? = entriesByPackage[packageName]
+    /**
+     * Exact match first; if absent, strip common build-variant suffixes (e.g. `.dev`, `.debug`, `.beta`)
+     * so custom/dev builds like `com.follow.clash.dev` inherit the official `com.follow.clash` ANIP rule.
+     */
+    fun getEntry(packageName: String): AnipIconEntry? {
+        entriesByPackage[packageName]?.let { return it }
+        val base = stripBuildVariantSuffix(packageName) ?: return null
+        return entriesByPackage[base]
+    }
+
+    fun stripBuildVariantSuffix(packageName: String): String? {
+        for (suffix in BUILD_VARIANT_SUFFIXES) {
+            if (packageName.length > suffix.length + 3 && packageName.endsWith(suffix)) {
+                return packageName.substring(0, packageName.length - suffix.length)
+            }
+        }
+        return null
+    }
 
     fun getBitmap(entry: AnipIconEntry): Bitmap? {
         bitmapCache.get(entry.zipEntryPath)?.takeIf { !it.isRecycled }?.let { return it }
