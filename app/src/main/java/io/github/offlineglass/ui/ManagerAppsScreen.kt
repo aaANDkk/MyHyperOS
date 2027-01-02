@@ -317,7 +317,24 @@ private fun MiuixSystemUiSettings(
         ControlCenterOutlineEditor(config, padding, settings, ::save)
         return
     }
+    if (section == SystemUiSection.NOTIFY_ICON) {
+        StatusBarNotifyIconPage(padding) { onNavigate(SystemUiSection.NOTIFY_ICON_RULES.route) }
+        return
+    }
+    if (section == SystemUiSection.NOTIFY_ICON_RULES) {
+        StatusBarNotifyIconRulesPage(padding)
+        return
+    }
     ManagerSettingsList(padding) {
+        item(key = "systemui_notify_icon_entry") {
+            Card(Modifier.fillMaxWidth(), allowTilt = false) {
+                ArrowPreference(
+                    title = "状态栏通知图标",
+                    summary = "原生图标优化、ANIP 名单自动更新、解锁个数限制、系统反色/摘要/媒体角标与透明度（不触碰通知中心）",
+                    onClick = { onNavigate(SystemUiSection.NOTIFY_ICON.route) },
+                )
+            }
+        }
         item(key = "header_corners") { HmSectionTitle("圆角大小（由 HyperRoundCorners 渲染曲率）") }
         item(key = "systemui_hrc_note") {
             Card(Modifier.fillMaxWidth(), allowTilt = false) {

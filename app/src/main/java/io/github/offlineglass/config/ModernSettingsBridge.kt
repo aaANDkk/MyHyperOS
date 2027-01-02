@@ -78,6 +78,10 @@ object ModernSettingsBridge {
                     publishThemeCrack(
                         io.github.offlineglass.hook.themecrack.ThemeCrackSettingsStore.prefs(app),
                     )
+                    publishNotifyIcon(
+                        io.github.offlineglass.hook.notifyicon.NotifyIconSettingsStore.prefs(app),
+                    )
+                    io.github.offlineglass.hook.notifyicon.AnipRuleRepository.mirrorLocalToRemoteIfPresent(app)
                 }
             }
             override fun onServiceDied(value: XposedService) {
@@ -225,5 +229,46 @@ object ModernSettingsBridge {
             check(edit.commit()) { "HyperChanger remote settings commit failed" }
             Log.i("MyHyperOSModern", "myhyperos_hc published keys=${snapshot.size}")
         }.onFailure { Log.e("MyHyperOSModern", "myhyperos_hc publish failed", it) }
+    }
+
+    internal fun publishNotifyIcon(prefs: SharedPreferences): Unit = synchronized(mirrorLock) {
+        val current = service ?: return
+        val snapshot = prefs.all
+        runCatching {
+            val remote = current.getRemotePreferences(
+                io.github.offlineglass.hook.notifyicon.NotifyIconConfig.PREFS_NAME,
+            )
+            val edit = remote.edit().clear()
+            snapshot.forEach { (key, value) ->
+                when (value) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            check(edit.commit()) { "NotifyIcon remote settings commit failed" }
+            Log.i("MyHyperOSModern", "notify_icon_settings published keys=${snapshot.size}")
+        }.onFailure { Log.e("MyHyperOSModern", "notify_icon_settings publish failed", it) }
+    }
+
+    internal fun publishRemoteFile(name: String, source: java.io.File): Boolean = synchronized(mirrorLock) {
+        val current = service ?: return false
+        if (!source.isFile || source.length() == 0L) return false
+        return runCatching {
+            val pfd = current.openRemoteFile(name)
+            android.os.ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out ->
+                out.channel.truncate(0L)
+                source.inputStream().use { input ->
+                    input.copyTo(out)
+                }
+                out.flush()
+            }
+            Log.i("MyHyperOSModern", "remote file published name=$name bytes=${source.length()}")
+            true
+        }.onFailure { Log.e("MyHyperOSModern", "remote file publish failed name=$name", it) }
+            .getOrDefault(false)
     }
 }

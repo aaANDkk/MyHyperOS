@@ -37,7 +37,9 @@ internal enum class ManagerHomeSubpage(val title: String) {
 }
 
 internal enum class SystemUiSection(val route: String, val title: String, val summary: String) {
-    SHADE("systemui/shade", "通控中心圆角", "自定义控制中心卡片圆角大小");
+    SHADE("systemui/shade", "通控中心圆角", "自定义控制中心卡片圆角大小"),
+    NOTIFY_ICON("systemui/notify_icon", "状态栏通知图标", "原生状态栏通知图标优化与名单管理"),
+    NOTIFY_ICON_RULES("systemui/notify_icon/rules", "图标优化名单", "管理已收录应用的通知图标优化规则");
 
     companion object {
         fun parentRoute(route: String?): String? {

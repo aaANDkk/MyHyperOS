@@ -17,6 +17,7 @@ internal object SystemUiBootstrap {
             install(app.classLoader)
             SystemUiConfig.connect(app)
             SystemUiGlass.connect(app)
+            io.github.offlineglass.hook.notifyicon.StatusBarNotifyIconHook.connect(app)
         }
         XposedBridge.hookMethod(
             Application::class.java.getDeclaredMethod("attach", Context::class.java),
@@ -45,5 +46,7 @@ internal object SystemUiBootstrap {
             .onFailure { XposedBridge.log("MyHyperOS unified notif tint unavailable: $it") }
         runCatching { SystemUiMediaAmbientLight.install(loader) }
             .onFailure { XposedBridge.log("MyHyperOS media ambient light unavailable: $it") }
+        runCatching { io.github.offlineglass.hook.notifyicon.StatusBarNotifyIconHook.install(loader) }
+            .onFailure { XposedBridge.log("MyHyperOS status bar notify icon unavailable: $it") }
     }
 }

@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         LocalSettings.applyFormalDefaultsOnce(this)
+        io.github.offlineglass.hook.notifyicon.AnipRuleRepository.maybeAutoUpdate(this)
         settingsState = mutableStateOf(LocalSettings.snapshot(this))
 
         setContent {
