@@ -81,7 +81,12 @@ object ModernSettingsBridge {
                     publishNotifyIcon(
                         io.github.offlineglass.hook.notifyicon.NotifyIconSettingsStore.prefs(app),
                     )
-                    io.github.offlineglass.hook.notifyicon.AnipRuleRepository.mirrorLocalToRemoteIfPresent(app)
+                    if (io.github.offlineglass.hook.notifyicon.AnipRuleRepository.mirrorLocalToRemoteIfPresent(app)) {
+                        io.github.offlineglass.hook.notifyicon.NotifyIconSettingsStore.notifySystemUi(
+                            app,
+                            reloadRules = true,
+                        )
+                    }
                 }
             }
             override fun onServiceDied(value: XposedService) {

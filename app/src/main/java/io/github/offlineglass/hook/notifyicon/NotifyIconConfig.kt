@@ -17,6 +17,7 @@ internal object NotifyIconConfig {
 
     const val KEY_ENABLED = "enabled"
     const val KEY_ICON_RULE_FIX = "icon_rule_fix"
+    const val KEY_USE_PLACEHOLDER = "use_placeholder"
     const val KEY_AUTO_UPDATE_RULES = "auto_update_rules"
     const val KEY_SYNC_SOURCE = "sync_source"
     const val KEY_UNLOCK_ICON_COUNT = "unlock_icon_count"
@@ -36,6 +37,7 @@ internal object NotifyIconConfig {
 internal data class NotifyIconPrefs(
     val enabled: Boolean = true,
     val iconRuleFix: Boolean = true,
+    val usePlaceholder: Boolean = false,
     val autoUpdateRules: Boolean = true,
     val syncSource: Int = NotifyIconConfig.SYNC_PROXY_1,
     val unlockIconCount: Boolean = true,
@@ -64,6 +66,7 @@ internal object NotifyIconSettingsStore {
     fun readFrom(p: SharedPreferences): NotifyIconPrefs = NotifyIconPrefs(
         enabled = p.getBoolean(NotifyIconConfig.KEY_ENABLED, true),
         iconRuleFix = p.getBoolean(NotifyIconConfig.KEY_ICON_RULE_FIX, true),
+        usePlaceholder = p.getBoolean(NotifyIconConfig.KEY_USE_PLACEHOLDER, false),
         autoUpdateRules = p.getBoolean(NotifyIconConfig.KEY_AUTO_UPDATE_RULES, true),
         syncSource = p.getInt(NotifyIconConfig.KEY_SYNC_SOURCE, NotifyIconConfig.SYNC_PROXY_1)
             .coerceIn(NotifyIconConfig.SYNC_PROXY_1, NotifyIconConfig.SYNC_DIRECT),
@@ -90,6 +93,7 @@ internal object NotifyIconSettingsStore {
         sp.edit()
             .putBoolean(NotifyIconConfig.KEY_ENABLED, value.enabled)
             .putBoolean(NotifyIconConfig.KEY_ICON_RULE_FIX, value.iconRuleFix)
+            .putBoolean(NotifyIconConfig.KEY_USE_PLACEHOLDER, value.usePlaceholder)
             .putBoolean(NotifyIconConfig.KEY_AUTO_UPDATE_RULES, value.autoUpdateRules)
             .putInt(NotifyIconConfig.KEY_SYNC_SOURCE, value.syncSource)
             .putBoolean(NotifyIconConfig.KEY_UNLOCK_ICON_COUNT, value.unlockIconCount)

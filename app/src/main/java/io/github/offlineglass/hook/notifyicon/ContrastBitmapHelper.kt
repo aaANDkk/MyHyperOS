@@ -3,21 +3,28 @@ package io.github.offlineglass.hook.notifyicon
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.graphics.drawable.AnimationDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
+import android.util.LruCache
 import java.lang.reflect.Method
 import java.util.WeakHashMap
 
 /**
- * Monochrome icon detection and aspect-preserving status-bar icon rasterization.
- * Ported cleanly from MIUINativeNotifyIcon's ContrastBitmapTool without external wrappers.
+ * Monochrome icon detection, resource-level grayscale caching, status-bar rasterization,
+ * and monochrome message-bubble placeholder generation.
  */
 internal object ContrastBitmapHelper {
     private val cachedGrayscale = WeakHashMap<Bitmap, Pair<Int, Boolean>>()
+    private val resourceGrayscaleCache = LruCache<String, Boolean>(160)
     private var pixelBuffer = IntArray(64 * 64)
     private var compactBitmap: Bitmap? = null
     private var compactCanvas: Canvas? = null
@@ -29,6 +36,36 @@ internal object ContrastBitmapHelper {
     @Volatile private var systemContrastIsGrayscale: Method? = null
 
     @Volatile private var cachedStatusIconSizeIds: IntArray? = null
+    @Volatile private var cachedPlaceholderSize = 0
+    @Volatile private var cachedPlaceholderIcon: Icon? = null
+
+    fun clearResourceCache() {
+        resourceGrayscaleCache.evictAll()
+    }
+
+    /**
+     * Fast-path check for resource-backed smallIcons: avoids loadDrawable + Bitmap rasterization +
+     * pixel scanning on repeated notifications (e.g. download progress updates).
+     * Returns null on cache miss.
+     */
+    fun getCachedResourceGrayscale(icon: Icon, useSystemScheme: Boolean): Boolean? {
+        if (icon.type != Icon.TYPE_RESOURCE) return null
+        val key = resourceCacheKey(icon, useSystemScheme) ?: return null
+        return resourceGrayscaleCache.get(key)
+    }
+
+    fun putCachedResourceGrayscale(icon: Icon, useSystemScheme: Boolean, isGrayscale: Boolean) {
+        if (icon.type != Icon.TYPE_RESOURCE) return
+        val key = resourceCacheKey(icon, useSystemScheme) ?: return
+        resourceGrayscaleCache.put(key, isGrayscale)
+    }
+
+    private fun resourceCacheKey(icon: Icon, useSystemScheme: Boolean): String? {
+        val pkg = runCatching { icon.resPackage }.getOrNull().orEmpty()
+        val resId = runCatching { icon.resId }.getOrDefault(0)
+        if (pkg.isEmpty() || resId == 0) return null
+        return "${if (useSystemScheme) 'S' else 'M'}:$pkg:$resId"
+    }
 
     fun isGrayscaleIcon(context: Context, drawable: Drawable, useSystemScheme: Boolean): Boolean =
         if (useSystemScheme) isGrayscaleBySystem(context, drawable) else isGrayscale(drawable)
@@ -61,7 +98,28 @@ internal object ContrastBitmapHelper {
             else -> {
                 val width = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
                 val height = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
-                scanGrayscale(rasterize(drawable, width, height))
+                val bmp = compactBitmap ?: Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also {
+                    compactBitmap = it
+                    compactCanvas = Canvas(it)
+                }
+                val canvas = compactCanvas ?: return@runCatching false
+                canvas.drawColor(0, PorterDuff.Mode.SRC)
+                val srcW = drawable.intrinsicWidth.takeIf { it > 0 } ?: width
+                val srcH = drawable.intrinsicHeight.takeIf { it > 0 } ?: height
+                val left = drawable.bounds.left
+                val top = drawable.bounds.top
+                val right = drawable.bounds.right
+                val bottom = drawable.bounds.bottom
+                val saveCount = canvas.save()
+                try {
+                    canvas.scale(width.toFloat() / srcW, height.toFloat() / srcH)
+                    drawable.setBounds(0, 0, srcW, srcH)
+                    drawable.draw(canvas)
+                } finally {
+                    canvas.restoreToCount(saveCount)
+                    drawable.setBounds(left, top, right, bottom)
+                }
+                scanGrayscaleRect(bmp, width, height)
             }
         }
     }.getOrDefault(false)
@@ -76,29 +134,30 @@ internal object ContrastBitmapHelper {
     }
 
     private fun scanGrayscale(bitmap: Bitmap): Boolean {
-        var width = bitmap.width
-        var height = bitmap.height
+        val width = bitmap.width
+        val height = bitmap.height
         if (width <= 0 || height <= 0) return false
-        var sampled = bitmap
-        if (width > 64 || height > 64 || bitmap.config == Bitmap.Config.HARDWARE) {
-            val targetW = width.coerceAtMost(64)
-            val targetH = height.coerceAtMost(64)
-            val bmp = compactBitmap ?: Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also {
-                compactBitmap = it
-                compactCanvas = Canvas(it)
-            }
-            compactMatrix.reset()
-            compactMatrix.setScale(targetW.toFloat() / width, targetH.toFloat() / height)
-            val canvas = compactCanvas ?: return false
-            canvas.drawColor(0, PorterDuff.Mode.SRC)
-            canvas.drawBitmap(bitmap, compactMatrix, compactPaint)
-            sampled = bmp
-            width = targetW
-            height = targetH
+        if (width <= 64 && height <= 64 && bitmap.config != Bitmap.Config.HARDWARE) {
+            return scanGrayscaleRect(bitmap, width, height)
         }
+        val targetW = width.coerceAtMost(64)
+        val targetH = height.coerceAtMost(64)
+        val bmp = compactBitmap ?: Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also {
+            compactBitmap = it
+            compactCanvas = Canvas(it)
+        }
+        compactMatrix.reset()
+        compactMatrix.setScale(targetW.toFloat() / width, targetH.toFloat() / height)
+        val canvas = compactCanvas ?: return false
+        canvas.drawColor(0, PorterDuff.Mode.SRC)
+        canvas.drawBitmap(bitmap, compactMatrix, compactPaint)
+        return scanGrayscaleRect(bmp, targetW, targetH)
+    }
+
+    private fun scanGrayscaleRect(bitmap: Bitmap, width: Int, height: Int): Boolean {
         val size = width * height
         if (pixelBuffer.size < size) pixelBuffer = IntArray(size)
-        sampled.getPixels(pixelBuffer, 0, width, 0, 0, width, height)
+        bitmap.getPixels(pixelBuffer, 0, width, 0, 0, width, height)
         var hasTransparent = false
         var maxAlpha = 0
         var minChannel = 255
@@ -152,20 +211,89 @@ internal object ContrastBitmapHelper {
         return bitmap
     }
 
-    fun toStatusBarBitmap(context: Context, drawable: Drawable, hostContext: Context? = null): Bitmap {
+    fun statusBarTargetSize(context: Context, hostContext: Context? = null): Int {
         val res = (hostContext ?: context).resources
         val ids = cachedStatusIconSizeIds ?: intArrayOf(
-            res.getIdentifier("status_bar_icon_drawing_size", "dimen", "com.android.systemui"),
             res.getIdentifier("status_bar_icon_size", "dimen", "com.android.systemui"),
+            res.getIdentifier("status_bar_icon_size_sp", "dimen", "com.android.systemui"),
+            res.getIdentifier("status_bar_icon_drawing_size", "dimen", "com.android.systemui"),
             res.getIdentifier("status_bar_notification_icon_size", "dimen", "com.android.systemui"),
         ).filter { it != 0 }.toIntArray().also { cachedStatusIconSizeIds = it }
-        val targetSize = ids.maxOfOrNull { runCatching { res.getDimensionPixelSize(it) }.getOrDefault(0) }
+        return ids.maxOfOrNull { runCatching { res.getDimensionPixelSize(it) }.getOrDefault(0) }
             ?.takeIf { it > 0 }
             ?: (24f * res.displayMetrics.density).toInt().coerceAtLeast(24)
+    }
+
+    fun scaleBitmapToStatusBar(bitmap: Bitmap, targetSize: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return bitmap
+        if (maxOf(w, h) <= targetSize) return bitmap
+        val scale = targetSize.toDouble() / maxOf(w, h)
+        val dstW = (w * scale).toInt().coerceAtLeast(1)
+        val dstH = (h * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, dstW, dstH, true)
+    }
+
+    fun toStatusBarBitmap(context: Context, drawable: Drawable, hostContext: Context? = null): Bitmap {
+        val targetSize = statusBarTargetSize(context, hostContext)
         val w = drawable.intrinsicWidth
         val h = drawable.intrinsicHeight
         if (w <= 0 || h <= 0) return rasterize(drawable, targetSize, targetSize)
         val scale = minOf(1.0, targetSize.toDouble() / maxOf(w, h))
         return rasterize(drawable, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1))
+    }
+
+    /**
+     * Generates and caches a crisp monochrome chat/notification bubble placeholder Icon
+     * (pure white glyph on transparent canvas so SRC_IN tinting renders black/white cleanly).
+     */
+    fun getPlaceholderIcon(context: Context, hostContext: Context? = null): Icon {
+        val size = statusBarTargetSize(context, hostContext).coerceAtLeast(24)
+        cachedPlaceholderIcon?.takeIf { cachedPlaceholderSize == size }?.let { return it }
+        synchronized(this) {
+            cachedPlaceholderIcon?.takeIf { cachedPlaceholderSize == size }?.let { return it }
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val s = size.toFloat()
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                style = Paint.Style.FILL
+            }
+            // Rounded chat bubble with bottom-left tail
+            val body = RectF(s * 0.12f, s * 0.15f, s * 0.88f, s * 0.75f)
+            val radius = s * 0.16f
+            canvas.drawRoundRect(body, radius, radius, fillPaint)
+            val tail = Path().apply {
+                moveTo(s * 0.24f, s * 0.71f)
+                lineTo(s * 0.15f, s * 0.88f)
+                lineTo(s * 0.42f, s * 0.73f)
+                close()
+            }
+            canvas.drawPath(tail, fillPaint)
+            // Two clean horizontal message line cutouts inside the bubble
+            val lineH = (s * 0.085f).coerceAtLeast(2f)
+            val lineR = lineH * 0.5f
+            canvas.drawRoundRect(
+                RectF(s * 0.26f, s * 0.32f, s * 0.74f, s * 0.32f + lineH),
+                lineR,
+                lineR,
+                cutPaint,
+            )
+            canvas.drawRoundRect(
+                RectF(s * 0.26f, s * 0.50f, s * 0.60f, s * 0.50f + lineH),
+                lineR,
+                lineR,
+                cutPaint,
+            )
+            val icon = Icon.createWithBitmap(bmp)
+            cachedPlaceholderSize = size
+            cachedPlaceholderIcon = icon
+            return icon
+        }
     }
 }

@@ -122,6 +122,16 @@ jobs:
 
             基于 [big-dictator/LiquidTab](https://github.com/big-dictator/LiquidTab) (GPL-3.0)、[AritxOnly/HyperModifier](https://github.com/AritxOnly/HyperModifier) (GPL-3.0) 与 [1812z/APPLock-R](https://github.com/1812z/APPLock-R) 整合优化的 HyperOS 4 LSPosed 模块：
 
+            ### v2.1.5 更新内容
+            - **修复状态栏通知图标反色失效（白底状态栏仍显示白/灰图标）**：
+              - 保持严格零通知中心 Hook（不触碰 `NotificationUtil.shouldSubstituteSmallIcon` 等通知中心链路），改为在状态栏侧直接通过预分配零 GC `PorterDuffColorFilter(SRC_IN)` 驱动单色图标深浅色反色与透明度，联动 `StatusBarIconView`（`updateIconColor` / `setStaticDrawableColor` / `onDarkChanged` / `updateLightDarkTint`）与 `MiuiClock.onDarkChanged` 实时同步，解决浅色状态栏白色/灰色图标未反黑问题
+              - 修复 `IconManager.updateIconsSafe` 即时刷新方法名与 MiPush（`com.xiaomi.xmsf`）真实包名解析，修复规则包同步启动竞态
+            - **新增「未收录图标使用占位符」开关**：对未收录在 ANIP 名单中的彩色图标，开启后自动以单色消息气泡占位图标替代并跟随反色
+            - **状态栏通知图标 Hook 极致性能优化（远低于上游占用）**：
+              - 全链路反射字段/方法启动期一次性缓存（热路径零 `getDeclaredField` / `declaredMethods` 查找）
+              - 资源型 `smallIcon` 灰度检测结果 `LruCache(160)` 缓存 + ANIP 预缩放 `Icon` `LruCache(96)` 缓存 + 单一复用的 `ZipFile` 句柄，重复通知/下载进度条更新几乎零解码与零位图分配
+              - 消除单次 `setIcon` 重复灰度扫描，媒体角标 Hook 全部改为零包装 `libxposed` 原生 `intercept`
+
             ### v2.1.4 更新内容
             - **纯净合入状态栏通知图标优化（移植自 [fankes/MIUINativeNotifyIcon](https://github.com/fankes/MIUINativeNotifyIcon) AGPL-3.0，严格零通知中心干扰）**：
               - **1. 通知图标状态栏优化**：仅接管 `IconManager.getIconDescriptor` / `setIcon` 与 `StatusBarIconView` 渲染，不 Hook `NotificationUtil.shouldSubstituteSmallIcon` / `NotificationViewWrapper` / `RemoteViews`，通知中心 100% 原生无显示 Bug

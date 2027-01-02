@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.LruCache
@@ -36,8 +37,9 @@ internal data class AnipSyncResult(
 
 /**
  * Lightweight, zero-dependency repository for ANIP (BetterAndroid/android-notification-icon-project).
- * Manager fetches & mirrors the verified ZIP via libxposed remote file; SystemUI reads it read-only
- * and lazy-decodes PNG bitmaps on demand through a bounded LRU cache.
+ * Manager fetches & mirrors the verified ZIP via libxposed remote file; SystemUI reads it read-only,
+ * keeps a single synchronized ZipFile handle for fast random access, and caches pre-sized status-bar
+ * Icon objects to avoid per-notification Bitmap/Canvas allocations.
  */
 internal object AnipRuleRepository {
     private const val TAG = "MyHyperOS-ANIP"
@@ -55,7 +57,9 @@ internal object AnipRuleRepository {
     private val autoUpdateStarted = AtomicBoolean(false)
     @Volatile private var entriesByPackage: Map<String, AnipIconEntry> = emptyMap()
     @Volatile private var activeBundleFile: File? = null
-    private val bitmapCache = LruCache<String, Bitmap>(96)
+    private var openZip: ZipFile? = null
+    private val bitmapCache = LruCache<String, Bitmap>(64)
+    private val statusBarIconCache = LruCache<String, Icon>(96)
 
     fun allEntries(): List<AnipIconEntry> = entriesByPackage.values.toList()
 
@@ -63,21 +67,45 @@ internal object AnipRuleRepository {
 
     fun getBitmap(entry: AnipIconEntry): Bitmap? {
         bitmapCache.get(entry.zipEntryPath)?.takeIf { !it.isRecycled }?.let { return it }
-        val file = activeBundleFile ?: return null
-        if (!file.isFile) return null
         return synchronized(lock) {
             bitmapCache.get(entry.zipEntryPath)?.takeIf { !it.isRecycled }?.let { return@synchronized it }
+            val zip = ensureOpenZipLocked() ?: return@synchronized null
             runCatching {
-                ZipFile(file).use { zip ->
-                    val ze = zip.getEntry(entry.zipEntryPath) ?: return@runCatching null
-                    zip.getInputStream(ze).use { input ->
-                        BitmapFactory.decodeStream(input)
-                    }
+                val ze = zip.getEntry(entry.zipEntryPath) ?: return@runCatching null
+                zip.getInputStream(ze).use { input ->
+                    BitmapFactory.decodeStream(input)
                 }
             }.getOrNull()?.also { bmp ->
                 bitmapCache.put(entry.zipEntryPath, bmp)
             }
         }
+    }
+
+    /**
+     * Returns a cached, status-bar-sized Icon for the ANIP rule entry.
+     * Eliminates Bitmap/Canvas/Icon allocations on every repeated notification update.
+     */
+    fun getStatusBarIcon(entry: AnipIconEntry, context: Context, hostContext: Context? = null): Icon? {
+        val targetSize = ContrastBitmapHelper.statusBarTargetSize(context, hostContext)
+        val cacheKey = "${entry.zipEntryPath}@$targetSize"
+        statusBarIconCache.get(cacheKey)?.let { return it }
+        val raw = getBitmap(entry) ?: return null
+        val scaled = ContrastBitmapHelper.scaleBitmapToStatusBar(raw, targetSize)
+        val icon = Icon.createWithBitmap(scaled)
+        statusBarIconCache.put(cacheKey, icon)
+        return icon
+    }
+
+    private fun ensureOpenZipLocked(): ZipFile? {
+        openZip?.let { return it }
+        val file = activeBundleFile ?: return null
+        if (!file.isFile) return null
+        return runCatching { ZipFile(file) }.getOrNull()?.also { openZip = it }
+    }
+
+    private fun closeOpenZipLocked() {
+        runCatching { openZip?.close() }
+        openZip = null
     }
 
     fun localBundleFile(context: Context): File = File(context.applicationContext.filesDir, LOCAL_BUNDLE_NAME)
@@ -88,11 +116,12 @@ internal object AnipRuleRepository {
         return loadBundleFile(file)
     }
 
-    fun mirrorLocalToRemoteIfPresent(context: Context) {
+    fun mirrorLocalToRemoteIfPresent(context: Context): Boolean {
         val file = localBundleFile(context)
         if (file.isFile && file.length() > 0L) {
-            ModernSettingsBridge.publishRemoteFile(NotifyIconConfig.ANIP_REMOTE_FILE, file)
+            return ModernSettingsBridge.publishRemoteFile(NotifyIconConfig.ANIP_REMOTE_FILE, file)
         }
+        return false
     }
 
     /** Called inside com.android.systemui to read the bundle mirrored by Manager. */
@@ -115,21 +144,26 @@ internal object AnipRuleRepository {
             tmpFile.delete()
             return 0
         }
-        if (cacheFile.exists()) cacheFile.delete()
-        if (!tmpFile.renameTo(cacheFile)) {
-            tmpFile.copyTo(cacheFile, overwrite = true)
-            tmpFile.delete()
+        synchronized(lock) {
+            closeOpenZipLocked()
+            if (cacheFile.exists()) cacheFile.delete()
+            if (!tmpFile.renameTo(cacheFile)) {
+                tmpFile.copyTo(cacheFile, overwrite = true)
+                tmpFile.delete()
+            }
         }
         return loadBundleFile(cacheFile)
     }
 
     private fun loadBundleFile(file: File): Int = synchronized(lock) {
+        closeOpenZipLocked()
         val parsed = runCatching { parseBundle(file) }.onFailure {
             Log.w(TAG, "Failed to parse ANIP bundle ${file.name}", it)
         }.getOrNull() ?: return 0
         entriesByPackage = parsed
         activeBundleFile = file
         bitmapCache.evictAll()
+        statusBarIconCache.evictAll()
         parsed.size
     }
 
@@ -292,10 +326,13 @@ internal object AnipRuleRepository {
                 tmp.delete()
                 return AnipSyncResult(false, message = "规则包为空或格式无效")
             }
-            if (localFile.exists()) localFile.delete()
-            if (!tmp.renameTo(localFile)) {
-                tmp.copyTo(localFile, overwrite = true)
-                tmp.delete()
+            synchronized(lock) {
+                closeOpenZipLocked()
+                if (localFile.exists()) localFile.delete()
+                if (!tmp.renameTo(localFile)) {
+                    tmp.copyTo(localFile, overwrite = true)
+                    tmp.delete()
+                }
             }
             loadBundleFile(localFile)
             ModernSettingsBridge.publishRemoteFile(NotifyIconConfig.ANIP_REMOTE_FILE, localFile)

@@ -13,6 +13,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -28,7 +30,6 @@ import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import io.github.libxposed.api.XposedInterface
 import io.github.offlineglass.config.ConfigContract
-import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -36,25 +37,40 @@ import java.lang.reflect.Method
 import java.util.Collections
 
 /**
- * Clean, strictly status-bar-only port of MIUINativeNotifyIcon for HyperOS 4 (SDK 35+).
+ * High-performance, strictly status-bar-only port of MIUINativeNotifyIcon for HyperOS 4 (SDK 35+).
  *
  * Intentionally NEVER hooks NotificationUtil.shouldSubstituteSmallIcon,
  * NotificationIconStyleProviderImpl, NotificationContentInflaterInjector,
  * NotificationViewWrapper, or NotificationHeaderViewWrapper — leaving the
  * Notification Center 100% native and bug-free.
+ *
+ * Because SystemUI skips native dark/light tinting when shouldSubstituteSmallIcon is left intact,
+ * this hook directly drives zero-allocation SRC_IN tinting in lockstep with StatusBarIconView and
+ * MiuiClock dark-mode callbacks.
  */
 internal object StatusBarNotifyIconHook {
     private const val TAG = "MyHyperOS-NotifyIcon"
     private const val SYSTEM_UI = "com.android.systemui"
-    private const val STATE_TAG_KEY = 0x5B4D4E49 // "MNIK" unique view tag
+    private const val XMSF_PACKAGE = "com.xiaomi.xmsf"
+
+    private const val STATE_TAG_KEY = 0x5B4D4E49 // "MNIK" monochrome(1) / colored(2)
+    private const val TINT_TAG_KEY = 0x5B4D4E54 // "MNIT" per-view opaque tint color
     private const val LIMIT_TAG_KEY = 0x5B4D4E4C // "MNIL" original max-icon limit tag
     private const val MEDIA_STYLE_TAG_KEY = 0x5B4D4E4D // "MNIM" saved media badge style tag
+
+    private const val STATE_MONOCHROME = 1
+    private const val STATE_COLORED = 2
+
+    // Pre-allocated singletons for 99.9% of status bar tint transitions (zero GC pressure)
+    private val BLACK_FILTER = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
+    private val WHITE_FILTER = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var installed = false
     @Volatile private var connected = false
     @Volatile private var prefs = NotifyIconPrefs()
     @Volatile private var isDarkIconMode = false
+    @Volatile private var lastBarTintColor = Color.WHITE
     @Volatile private var hostApp: Application? = null
     @Volatile private var iconContainerRef: WeakReference<ViewGroup>? = null
     @Volatile private var iconManagerRef: WeakReference<Any>? = null
@@ -65,12 +81,33 @@ internal object StatusBarNotifyIconHook {
         applyPrefs(NotifyIconSettingsStore.readFrom(sp), reloadRules = false)
     }
 
-    // Cached SystemUI reflection handles
+    // Cached SystemUI & framework reflection handles (resolved once; zero hot-path lookups)
     private var entryClass: Class<*>? = null
     private var entrySbnField: Field? = null
+    private var entryIconsField: Field? = null
+    @Volatile private var iconsSmallDescField: Field? = null
+    @Volatile private var sbiIconField: Field? = null
+    @Volatile private var sbiPreloadedIconField: Field? = null
     private var iconManagerUpdateIcons: Method? = null
+    private var iconManagerNotifCollectionField: Field? = null
+    @Volatile private var notifCollectionGetAllMethod: Method? = null
+    private var containerSetMaxIconsMethod: Method? = null
+    private var rowCtrlViewField: Field? = null
+    private var rowGetEntryMethod: Method? = null
+    private var rowGetParentMethod: Method? = null
     private var statusBarIconClass: Class<*>? = null
     private var iconSameAsMethod: Method? = null
+    private var sbnOpPkgMethod: Method? = null
+    private var darkGetTintMethod: Method? = null
+    private var darkIsInAreasMethod: Method? = null
+    @Volatile private var cachedSummaryIconId: Int = -1
+    @Volatile private var cachedSummaryIcon: Icon? = null
+
+    private class ResolvedStatusIcon(
+        val icon: Icon?,
+        val isColored: Boolean,
+        val replaced: Boolean,
+    )
 
     fun install(loader: ClassLoader) {
         if (installed) return
@@ -78,8 +115,22 @@ internal object StatusBarNotifyIconHook {
         runCatching {
             entryClass = findClass(loader, "$SYSTEM_UI.statusbar.notification.collection.NotificationEntry")
             entrySbnField = entryClass?.let { findField(it, "mSbn") }
+            entryIconsField = entryClass?.let { findField(it, "mIcons") }
             statusBarIconClass = findClass(loader, "$SYSTEM_UI.statusbar.StatusBarIconView")
             iconSameAsMethod = runCatching { Icon::class.java.getMethod("sameAs", Icon::class.java) }.getOrNull()
+            sbnOpPkgMethod = runCatching {
+                StatusBarNotification::class.java.getMethod("getOpPkg")
+            }.getOrNull()
+            val sbiClass = findClass(loader, "com.android.internal.statusbar.StatusBarIcon")
+            sbiIconField = sbiClass?.let { findField(it, "icon") }
+            sbiPreloadedIconField = sbiClass?.let { findField(it, "preloadedIcon") }
+            val dispatcherCls = findClass(loader, "$SYSTEM_UI.plugins.DarkIconDispatcher")
+            darkGetTintMethod = dispatcherCls?.declaredMethods?.firstOrNull {
+                it.name == "getTint" && it.parameterCount == 3
+            }?.apply { isAccessible = true }
+            darkIsInAreasMethod = dispatcherCls?.declaredMethods?.firstOrNull {
+                it.name == "isInAreas" && it.parameterCount == 2
+            }?.apply { isAccessible = true }
         }
         runCatching { bindRemotePrefs() }
         runCatching { installStatusBarIconBindings(loader) }
@@ -97,6 +148,7 @@ internal object StatusBarNotifyIconHook {
         connected = true
         hostApp = app
         runCatching { bindRemotePrefs() }
+        runCatching { readInitialDarkMode(app.classLoader) }
         runCatching {
             app.registerReceiver(
                 object : BroadcastReceiver() {
@@ -118,9 +170,20 @@ internal object StatusBarNotifyIconHook {
             val loaded = AnipRuleRepository.loadFromRemoteInHost(app)
             if (loaded > 0) {
                 Log.i(TAG, "Loaded $loaded ANIP icon rules in SystemUI")
-                mainHandler.post { refreshAll() }
             }
+            mainHandler.post { refreshAll() }
         }, "MyHyperOS-AnipHostLoad").start()
+    }
+
+    private fun readInitialDarkMode(loader: ClassLoader) {
+        val depCls = findClass(loader, "$SYSTEM_UI.Dependency") ?: return
+        val dispCls = findClass(loader, "$SYSTEM_UI.plugins.DarkIconDispatcher") ?: return
+        val dep = findField(depCls, "sDependency")?.get(null) ?: return
+        val getInner = findMethod(dep.javaClass, "getDependencyInner", 1) ?: return
+        val disp = runCatching { getInner.invoke(dep, dispCls) }.getOrNull() ?: return
+        val intensity = findField(disp.javaClass, "mDarkIntensity")?.get(disp) as? Float ?: return
+        isDarkIconMode = intensity >= 0.5f
+        lastBarTintColor = if (isDarkIconMode) Color.BLACK else Color.WHITE
     }
 
     private fun bindRemotePrefs() {
@@ -135,6 +198,7 @@ internal object StatusBarNotifyIconHook {
 
     private fun applyPrefs(next: NotifyIconPrefs, reloadRules: Boolean) {
         prefs = next
+        ContrastBitmapHelper.clearResourceCache()
         if (reloadRules) {
             val app = hostApp
             if (app != null) {
@@ -155,7 +219,7 @@ internal object StatusBarNotifyIconHook {
     }
 
     // =========================================================================
-    // 1. Status bar icon optimization + ANIP rules + group summary + tint/alpha
+    // 1. Status bar icon optimization + ANIP rules + placeholder + tint/alpha
     // =========================================================================
 
     private fun installStatusBarIconBindings(loader: ClassLoader) {
@@ -168,8 +232,12 @@ internal object StatusBarNotifyIconHook {
         val smallIconEnum = toStatusBarIcon?.parameterTypes?.get(2)?.enumConstants
             ?.firstOrNull { (it as Enum<*>).name == "NotifSmallIcon" }
         iconManagerUpdateIcons = iconManagerCls.declaredMethods.firstOrNull {
-            it.name == "updateIcons" && it.parameterCount == 1
+            it.name == "updateIconsSafe" && it.parameterCount == 1
         }?.apply { isAccessible = true }
+            ?: iconManagerCls.declaredMethods.firstOrNull {
+                it.name == "updateIcons" && it.parameterCount == 1
+            }?.apply { isAccessible = true }
+        iconManagerNotifCollectionField = findField(iconManagerCls, "notifCollection")
 
         // Hook IconManager.getIconDescriptor(entry, useAppIcon) -> return smallIcon descriptor ONLY for status bar
         if (importantMethod != null && toStatusBarIcon != null && smallIconEnum != null) {
@@ -187,10 +255,10 @@ internal object StatusBarNotifyIconHook {
                         if (runCatching { importantMethod.invoke(mgr, entry) == true }.getOrDefault(false)) {
                             return@intercept chain.proceed()
                         }
-                        val sbn = readField(entry, "mSbn") as? StatusBarNotification
-                            ?: return@intercept chain.proceed()
-                        val icons = readField(entry, "mIcons") ?: return@intercept chain.proceed()
-                        val smallField = findField(icons.javaClass, "mSmallIconDescriptor")
+                        val sbn = getEntrySbn(entry) ?: return@intercept chain.proceed()
+                        val icons = entryIconsField?.get(entry) ?: return@intercept chain.proceed()
+                        val smallField = iconsSmallDescField ?: findField(icons.javaClass, "mSmallIconDescriptor")
+                            ?.also { iconsSmallDescField = it }
                             ?: return@intercept chain.proceed()
                         val cached = smallField.get(icons)
                         if (cached != null) return@intercept cached
@@ -221,8 +289,7 @@ internal object StatusBarNotifyIconHook {
                     val view = chain.getArg(viewIdx) as? ImageView
                     if (!current.enabled || view == null) {
                         if (view != null && view.getTag(STATE_TAG_KEY) != null) {
-                            view.setTag(STATE_TAG_KEY, null)
-                            view.imageAlpha = 255
+                            resetViewState(view)
                         }
                         return@intercept chain.proceed()
                     }
@@ -237,32 +304,27 @@ internal object StatusBarNotifyIconHook {
                         runCatching { importantMethod.invoke(mgr, entry) == true }.getOrDefault(false)
                     } else false
                     if (isImportant) {
-                        if (view.getTag(STATE_TAG_KEY) != null) view.imageAlpha = 255
-                        view.setTag(STATE_TAG_KEY, null)
+                        if (view.getTag(STATE_TAG_KEY) != null) resetViewState(view)
                         return@intercept chain.proceed()
                     }
-                    val sbn = entry?.let { readField(it, "mSbn") as? StatusBarNotification }
+                    val sbn = entry?.let(::getEntrySbn)
                     val descriptor = chain.getArg(descIdx)
                     if (sbn != null && descriptor != null) {
                         runCatching {
                             val original = sbn.notification?.smallIcon
                             if (original != null) {
-                                val loaded = original.loadDrawable(view.context)
-                                val (resolvedDrawable, replaced) = resolveStatusBarIcon(view.context, sbn, loaded, current)
-                                val iconField = findField(descriptor.javaClass, "icon")
+                                val resolved = resolveStatusBarIcon(view.context, sbn, original, current)
+                                val iconField = sbiIconField ?: findField(descriptor.javaClass, "icon")
+                                    ?.also { sbiIconField = it }
                                 if (iconField != null) {
-                                    if (replaced && resolvedDrawable != null) {
-                                        val bmp = ContrastBitmapHelper.toStatusBarBitmap(view.context, resolvedDrawable, hostApp)
-                                        iconField.set(descriptor, Icon.createWithBitmap(bmp))
-                                    } else {
-                                        iconField.set(descriptor, original)
-                                    }
+                                    iconField.set(descriptor, if (resolved.replaced && resolved.icon != null) resolved.icon else original)
                                 }
-                                findField(descriptor.javaClass, "preloadedIcon")?.set(descriptor, null)
-                                val colored = resolvedDrawable != null &&
-                                    !ContrastBitmapHelper.isGrayscaleIcon(view.context, resolvedDrawable, current.useSystemInversion)
-                                val state = (if (!colored) 1 else 0) or (if (colored) 2 else 0)
-                                view.setTag(STATE_TAG_KEY, state)
+                                (sbiPreloadedIconField ?: findField(descriptor.javaClass, "preloadedIcon")
+                                    ?.also { sbiPreloadedIconField = it })?.set(descriptor, null)
+                                view.setTag(
+                                    STATE_TAG_KEY,
+                                    if (resolved.isColored) STATE_COLORED else STATE_MONOCHROME,
+                                )
                             }
                         }
                     }
@@ -272,85 +334,300 @@ internal object StatusBarNotifyIconHook {
                 }
         }
 
-        // Hook StatusBarIconView tint / dark-mode updates (zero-alloc intercept)
+        // Hook StatusBarIconView tint / dark-mode updates (zero-allocation intercept)
         if (iconViewCls != null) {
-            iconViewCls.declaredMethods.firstOrNull {
-                it.name == "updateIconColor" && it.parameterCount == 0
-            }?.let { m ->
-                m.isAccessible = true
+            findAllMethods(iconViewCls, "updateIconColor") { it.parameterCount == 0 }.forEach { m ->
                 XposedBridge.framework().hook(m)
                     .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                     .intercept { chain ->
                         val res = chain.proceed()
-                        if (prefs.enabled) (chain.thisObject as? ImageView)?.let(::applyPreparedStatusBarTint)
+                        if (prefs.enabled) (chain.thisObject as? ImageView)?.let { applyPreparedStatusBarTint(it) }
                         res
                     }
             }
-            iconViewCls.declaredMethods.filter {
-                (it.name == "onDarkChanged" || it.name == "updateLightDarkTint") && it.parameterCount >= 3
+            findAllMethods(iconViewCls, "setStaticDrawableColor") {
+                it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
             }.forEach { m ->
-                m.isAccessible = true
                 XposedBridge.framework().hook(m)
                     .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                     .intercept { chain ->
                         val res = chain.proceed()
-                        val intensity = chain.getArg(1) as? Float
-                        if (intensity == 0f || intensity == 1f) isDarkIconMode = intensity == 1f
-                        if (prefs.enabled) (chain.thisObject as? ImageView)?.let(::applyPreparedStatusBarTint)
+                        if (prefs.enabled) {
+                            val view = chain.thisObject as? ImageView
+                            val color = chain.getArg(0) as? Int ?: 0
+                            if (view != null) {
+                                if (color != 0) {
+                                    val opaque = color or 0xFF000000.toInt()
+                                    val dark = isDarkColor(opaque)
+                                    isDarkIconMode = dark
+                                    lastBarTintColor = opaque
+                                    view.setTag(TINT_TAG_KEY, opaque)
+                                    applyPreparedStatusBarTint(view, opaque)
+                                } else {
+                                    applyPreparedStatusBarTint(view)
+                                }
+                            }
+                        }
+                        res
+                    }
+            }
+            findAllMethods(iconViewCls, "onDarkChanged") { it.parameterCount >= 3 }
+                .plus(findAllMethods(iconViewCls, "updateLightDarkTint") { it.parameterCount >= 3 })
+                .forEach { m ->
+                    val paramCount = m.parameterCount
+                    XposedBridge.framework().hook(m)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                        .intercept { chain ->
+                            val res = chain.proceed()
+                            if (prefs.enabled) {
+                                val view = chain.thisObject as? ImageView
+                                if (view != null) {
+                                    val resolvedTint = resolveDarkCallbackTint(view, chain, paramCount)
+                                    if (resolvedTint != 0) {
+                                        view.setTag(TINT_TAG_KEY, resolvedTint)
+                                        applyPreparedStatusBarTint(view, resolvedTint)
+                                    } else {
+                                        applyPreparedStatusBarTint(view)
+                                    }
+                                }
+                            }
+                            res
+                        }
+                }
+        }
+
+        // Track MiuiClock.onDarkChanged in lockstep: HyperOS always delivers dark/light state to the clock
+        // sitting directly next to the notification icons, even if StatusBarIconView skips tinting.
+        val clockCls = findClass(loader, "$SYSTEM_UI.statusbar.views.MiuiClock")
+        if (clockCls != null) {
+            findAllMethods(clockCls, "onDarkChanged") { it.parameterCount >= 3 }.forEach { m ->
+                val paramCount = m.parameterCount
+                XposedBridge.framework().hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                    .intercept { chain ->
+                        val res = chain.proceed()
+                        if (!prefs.enabled) return@intercept res
+                        val view = chain.thisObject as? View ?: return@intercept res
+                        val prevTint = lastBarTintColor
+                        val prevDark = isDarkIconMode
+                        val resolvedTint = resolveDarkCallbackTint(view, chain, paramCount)
+                        if (resolvedTint != 0 && (resolvedTint != prevTint || isDarkIconMode != prevDark)) {
+                            val container = iconContainerRef?.get()
+                            if (container != null) {
+                                val count = container.childCount
+                                for (i in 0 until count) {
+                                    val child = container.getChildAt(i) as? ImageView ?: continue
+                                    if (child.getTag(STATE_TAG_KEY) != null) {
+                                        child.setTag(TINT_TAG_KEY, resolvedTint)
+                                        applyPreparedStatusBarTint(child, resolvedTint)
+                                    }
+                                }
+                            }
+                        }
                         res
                     }
             }
         }
     }
 
-    private fun applyPreparedStatusBarTint(view: ImageView) {
-        val state = view.getTag(STATE_TAG_KEY) as? Int ?: return
-        if (state and 2 != 0) {
-            view.imageTintList = null
-            view.colorFilter = null
+    private fun resetViewState(view: ImageView) {
+        view.setTag(STATE_TAG_KEY, null)
+        view.setTag(TINT_TAG_KEY, null)
+        view.colorFilter = null
+        view.imageAlpha = 255
+    }
+
+    /**
+     * Resolves the opaque tint color from either 3-arg (areas, darkIntensity, tint) or
+     * HyperOS 6-arg (areas, darkIntensity, tint, lightColor, darkColor, useTint) dark callbacks.
+     */
+    private fun resolveDarkCallbackTint(view: View, chain: XposedInterface.Chain, argCount: Int): Int {
+        val areas = chain.getArg(0)
+        val intensity = chain.getArg(1) as? Float ?: return 0
+        val tintArg = chain.getArg(2) as? Int ?: 0
+        if (intensity <= 0.01f) {
+            isDarkIconMode = false
+        } else if (intensity >= 0.99f) {
+            isDarkIconMode = true
         }
-        val alphaPct = if (isDarkIconMode) prefs.darkIconAlpha else prefs.lightIconAlpha
-        val alpha = if (state and 1 != 0) (alphaPct.coerceIn(0, 100) * 255 + 50) / 100 else 255
-        view.imageAlpha = alpha
+        val rawColor: Int = if (argCount >= 6 && chain.getArg(5) is Boolean) {
+            val lightColor = chain.getArg(3) as? Int ?: Color.WHITE
+            val darkColor = chain.getArg(4) as? Int ?: Color.BLACK
+            val useTint = chain.getArg(5) as Boolean
+            if (useTint) {
+                computeTintFromDispatcher(areas, view, tintArg, intensity)
+            } else {
+                val inArea = isViewInAreas(areas, view)
+                when {
+                    !inArea -> lightColor
+                    intensity >= 0.99f -> darkColor
+                    intensity <= 0.01f -> lightColor
+                    else -> lerpOpaqueColor(lightColor, darkColor, intensity)
+                }
+            }
+        } else {
+            computeTintFromDispatcher(areas, view, tintArg, intensity)
+        }
+        val opaque = if (rawColor != 0) {
+            rawColor or 0xFF000000.toInt()
+        } else {
+            if (isDarkIconMode) Color.BLACK else Color.WHITE
+        }
+        lastBarTintColor = opaque
+        isDarkIconMode = isDarkColor(opaque)
+        return opaque
+    }
+
+    private fun computeTintFromDispatcher(areas: Any?, view: View, tintArg: Int, intensity: Float): Int {
+        val m = darkGetTintMethod
+        if (m != null && areas != null) {
+            val fromDisp = runCatching { m.invoke(null, areas, view, tintArg) as? Int }.getOrNull()
+            if (fromDisp != null && fromDisp != 0) return fromDisp
+        }
+        return when {
+            intensity >= 0.99f -> Color.BLACK
+            intensity <= 0.01f -> Color.WHITE
+            tintArg != 0 -> tintArg
+            else -> lerpOpaqueColor(Color.WHITE, Color.BLACK, intensity)
+        }
+    }
+
+    private fun isViewInAreas(areas: Any?, view: View): Boolean {
+        val m = darkIsInAreasMethod ?: return true
+        if (areas == null) return true
+        return runCatching { m.invoke(null, areas, view) as? Boolean }.getOrNull() ?: true
+    }
+
+    private fun lerpOpaqueColor(startColor: Int, endColor: Int, fraction: Float): Int {
+        val t = fraction.coerceIn(0f, 1f)
+        val sr = (startColor shr 16) and 0xFF
+        val sg = (startColor shr 8) and 0xFF
+        val sb = startColor and 0xFF
+        val er = (endColor shr 16) and 0xFF
+        val eg = (endColor shr 8) and 0xFF
+        val eb = endColor and 0xFF
+        val r = (sr + (er - sr) * t).toInt().coerceIn(0, 255)
+        val g = (sg + (eg - sg) * t).toInt().coerceIn(0, 255)
+        val b = (sb + (eb - sb) * t).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun isDarkColor(color: Int): Boolean {
+        val r = (color shr 16) and 0xFF
+        val g = (color shr 8) and 0xFF
+        val b = color and 0xFF
+        return ((r * 77 + g * 150 + b * 29) shr 8) < 128
+    }
+
+    private fun applyPreparedStatusBarTint(view: ImageView, explicitTint: Int = 0) {
+        val state = view.getTag(STATE_TAG_KEY) as? Int ?: return
+        if (state == STATE_COLORED) {
+            if (view.imageTintList != null) view.imageTintList = null
+            if (view.colorFilter != null) view.colorFilter = null
+            if (view.imageAlpha != 255) view.imageAlpha = 255
+            return
+        }
+        // Monochrome status bar icon: explicitly apply SRC_IN color filter so it stays crisp
+        // black on light status bars and crisp white on dark bars without touching Notification Center.
+        val tintColor = when {
+            explicitTint != 0 -> explicitTint
+            else -> (view.getTag(TINT_TAG_KEY) as? Int)?.takeIf { it != 0 }
+                ?: lastBarTintColor.takeIf { it != 0 }
+                ?: if (isDarkIconMode) Color.BLACK else Color.WHITE
+        } or 0xFF000000.toInt()
+        val filter = when (tintColor) {
+            Color.BLACK -> BLACK_FILTER
+            Color.WHITE -> WHITE_FILTER
+            else -> PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+        }
+        if (view.imageTintList != null) view.imageTintList = null
+        if (view.colorFilter !== filter) view.colorFilter = filter
+        val dark = isDarkColor(tintColor)
+        val alphaPct = if (dark) prefs.darkIconAlpha else prefs.lightIconAlpha
+        val targetAlpha = (alphaPct.coerceIn(0, 100) * 255 + 50) / 100
+        if (view.imageAlpha != targetAlpha) view.imageAlpha = targetAlpha
     }
 
     private fun resolveStatusBarIcon(
         context: Context,
         sbn: StatusBarNotification,
-        originalDrawable: Drawable?,
+        original: Icon,
         current: NotifyIconPrefs,
-    ): Pair<Drawable?, Boolean> {
-        val groupIcon = selectGroupSummaryIcon(context, sbn, current)
-        if (groupIcon != null) {
-            val (source, drawable) = groupIcon
-            if (source.key == sbn.key) return drawable to true
-            val resolved = resolveStatusBarIcon(context, source, drawable, current)
-            return resolved.first to true
-        }
-        if (originalDrawable == null) return null to false
-        val isGrayscale = ContrastBitmapHelper.isGrayscaleIcon(context, originalDrawable, current.useSystemInversion)
-        val pkgName = sbn.notification.extras?.getString("app_package")?.takeIf { it.isNotBlank() }
-            ?: sbn.packageName
-        if (current.iconRuleFix) {
-            val rule = AnipRuleRepository.getEntry(pkgName)
-            if (rule != null && current.isPackageRuleEnabled(pkgName)) {
-                val shouldReplace = !isGrayscale || current.isPackageOverlay(pkgName, rule.defaultOverlay)
-                if (shouldReplace) {
-                    val bmp = AnipRuleRepository.getBitmap(rule)
-                    if (bmp != null) {
-                        return BitmapDrawable(context.resources, bmp) to true
-                    }
-                }
+    ): ResolvedStatusIcon {
+        // 1. Group summary icon check
+        val groupResult = selectGroupSummaryIcon(context, sbn, current)
+        if (groupResult != null) return groupResult
+
+        val pkgName = resolveRealPackageName(sbn)
+        val rule = if (current.iconRuleFix) AnipRuleRepository.getEntry(pkgName) else null
+        val ruleEnabled = rule != null && current.isPackageRuleEnabled(pkgName)
+        val forceOverlay = ruleEnabled && current.isPackageOverlay(pkgName, rule!!.defaultOverlay)
+
+        // 2. Ultra-fast path: ANIP force-overlay skips loadDrawable + grayscale scanning entirely!
+        if (forceOverlay) {
+            val cachedIcon = AnipRuleRepository.getStatusBarIcon(rule!!, context, hostApp)
+            if (cachedIcon != null) {
+                return ResolvedStatusIcon(icon = cachedIcon, isColored = false, replaced = true)
             }
         }
-        return if (!isGrayscale) originalDrawable to true else originalDrawable to false
+
+        // 3. Fast path for resource-backed smallIcons: check cached grayscale before loading Drawable
+        var loadedDrawable: Drawable? = null
+        val cachedGray = ContrastBitmapHelper.getCachedResourceGrayscale(original, current.useSystemInversion)
+        val isGrayscale: Boolean = if (cachedGray != null) {
+            cachedGray
+        } else {
+            loadedDrawable = loadIconDrawableSafely(context, original, pkgName)
+                ?: return ResolvedStatusIcon(icon = null, isColored = false, replaced = false)
+            ContrastBitmapHelper.isGrayscaleIcon(context, loadedDrawable, current.useSystemInversion).also {
+                ContrastBitmapHelper.putCachedResourceGrayscale(original, current.useSystemInversion, it)
+            }
+        }
+
+        // 4. Native monochrome icon (and not force-overlaid): keep original Icon directly (zero alloc!)
+        if (isGrayscale) {
+            return ResolvedStatusIcon(icon = original, isColored = false, replaced = false)
+        }
+
+        // 5. Colored icon -> try ANIP rule first
+        if (rule != null) {
+            if (ruleEnabled) {
+                val cachedIcon = AnipRuleRepository.getStatusBarIcon(rule, context, hostApp)
+                if (cachedIcon != null) {
+                    return ResolvedStatusIcon(icon = cachedIcon, isColored = false, replaced = true)
+                }
+            }
+            // Rule exists but user disabled it (or bitmap missing) -> keep original colored shape
+            val drawable = loadedDrawable ?: loadIconDrawableSafely(context, original, pkgName)
+            return if (drawable != null) {
+                val bmp = ContrastBitmapHelper.toStatusBarBitmap(context, drawable, hostApp)
+                ResolvedStatusIcon(icon = Icon.createWithBitmap(bmp), isColored = true, replaced = true)
+            } else {
+                ResolvedStatusIcon(icon = original, isColored = true, replaced = false)
+            }
+        }
+
+        // 6. Colored icon NOT in ANIP -> optional monochrome placeholder
+        if (current.usePlaceholder) {
+            val placeholder = ContrastBitmapHelper.getPlaceholderIcon(context, hostApp)
+            return ResolvedStatusIcon(icon = placeholder, isColored = false, replaced = true)
+        }
+
+        // 7. Unadapted colored icon without placeholder -> preserve original color at status bar size
+        val drawable = loadedDrawable ?: loadIconDrawableSafely(context, original, pkgName)
+        return if (drawable != null) {
+            val bmp = ContrastBitmapHelper.toStatusBarBitmap(context, drawable, hostApp)
+            ResolvedStatusIcon(icon = Icon.createWithBitmap(bmp), isColored = true, replaced = true)
+        } else {
+            ResolvedStatusIcon(icon = original, isColored = true, replaced = false)
+        }
     }
 
     private fun selectGroupSummaryIcon(
         context: Context,
         sbn: StatusBarNotification,
         current: NotifyIconPrefs,
-    ): Pair<StatusBarNotification, Drawable>? {
+    ): ResolvedStatusIcon? {
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) return null
         val children = currentNotifications()?.filter {
             it.key != sbn.key && it.groupKey == sbn.groupKey && it.user == sbn.user &&
@@ -358,7 +635,9 @@ internal object StatusBarNotifyIconHook {
                 it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
         } ?: return null
         if (current.groupSummaryIcon) {
-            val iconId = context.resources.getIdentifier("ic_notification_summary_auto", "drawable", "android")
+            val iconId = cachedSummaryIconId.takeIf { it >= 0 }
+                ?: context.resources.getIdentifier("ic_notification_summary_auto", "drawable", "android")
+                    .also { cachedSummaryIconId = it }
             if (iconId != 0) {
                 val iter = children.mapNotNull { it.notification.smallIcon }.iterator()
                 if (!iter.hasNext()) return null
@@ -369,18 +648,41 @@ internal object StatusBarNotifyIconHook {
                     runCatching { sameAs.invoke(first, it) == false }.getOrDefault(false)
                 }
                 if (differs) {
-                    val summaryDrawable = runCatching { context.getDrawable(iconId) }.getOrNull() ?: return null
-                    return sbn to summaryDrawable
+                    val summaryIcon = cachedSummaryIcon ?: runCatching {
+                        context.getDrawable(iconId)?.let { d ->
+                            Icon.createWithBitmap(ContrastBitmapHelper.toStatusBarBitmap(context, d, hostApp))
+                        }
+                    }.getOrNull()?.also { cachedSummaryIcon = it } ?: return null
+                    return ResolvedStatusIcon(icon = summaryIcon, isColored = false, replaced = true)
                 }
             }
         }
         val latest = children.maxByOrNull { it.postTime } ?: return null
-        val icon = latest.notification.smallIcon ?: return null
-        val drawable = icon.loadDrawable(context) ?: runCatching {
-            icon.loadDrawable(context.createPackageContext(latest.packageName, Context.CONTEXT_IGNORE_SECURITY))
-        }.getOrNull() ?: return null
-        return latest to drawable
+        val childIcon = latest.notification.smallIcon ?: return null
+        val resolved = resolveStatusBarIcon(context, latest, childIcon, current)
+        return ResolvedStatusIcon(
+            icon = resolved.icon ?: childIcon,
+            isColored = resolved.isColored,
+            replaced = true,
+        )
     }
+
+    private fun resolveRealPackageName(sbn: StatusBarNotification): String {
+        val extras = sbn.notification?.extras
+        extras?.getString("app_package")?.takeIf { it.isNotBlank() }?.let { return it }
+        val opPkg = runCatching { sbnOpPkgMethod?.invoke(sbn) as? String }.getOrNull()
+        if (opPkg == XMSF_PACKAGE || sbn.packageName == XMSF_PACKAGE) {
+            extras?.getString("xmsf_target_package")?.takeIf { it.isNotBlank() }?.let { return it }
+            extras?.getString("target_package")?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return sbn.packageName
+    }
+
+    private fun loadIconDrawableSafely(context: Context, icon: Icon, pkgName: String): Drawable? =
+        runCatching { icon.loadDrawable(context) }.getOrNull()
+            ?: runCatching {
+                icon.loadDrawable(context.createPackageContext(pkgName, Context.CONTEXT_IGNORE_SECURITY))
+            }.getOrNull()
 
     // =========================================================================
     // 2. Status bar max icon count unlock (zero-alloc intercept)
@@ -392,6 +694,7 @@ internal object StatusBarNotifyIconHook {
             it.name == "setMaxIconsAmount" && it.parameterCount == 1 &&
                 it.parameterTypes[0] == Int::class.javaPrimitiveType
         }?.apply { isAccessible = true } ?: return
+        containerSetMaxIconsMethod = setMax
         XposedBridge.framework().hook(setMax)
             .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
             .intercept { chain ->
@@ -410,10 +713,7 @@ internal object StatusBarNotifyIconHook {
     private fun refreshStatusBarIconCount() {
         val container = iconContainerRef?.get() ?: return
         val originalLimit = container.getTag(LIMIT_TAG_KEY) as? Int ?: return
-        val setMax = container.javaClass.declaredMethods.firstOrNull {
-            it.name == "setMaxIconsAmount" && it.parameterCount == 1 &&
-                it.parameterTypes[0] == Int::class.javaPrimitiveType
-        }?.apply { isAccessible = true } ?: return
+        val setMax = containerSetMaxIconsMethod ?: return
         runCatching { setMax.invoke(container, originalLimit) }
     }
 
@@ -425,6 +725,9 @@ internal object StatusBarNotifyIconHook {
         val movingChild = ThreadLocal<Boolean>()
         val rowCtrlCls = findClass(loader, "$SYSTEM_UI.statusbar.notification.row.ExpandableNotificationRowController")
         val rowCls = findClass(loader, "$SYSTEM_UI.statusbar.notification.row.ExpandableNotificationRow")
+        rowCtrlViewField = rowCtrlCls?.let { findField(it, "mView") }
+        rowGetEntryMethod = rowCls?.let { findMethod(it, "getEntry", 0) }
+        rowGetParentMethod = rowCls?.let { findMethod(it, "getNotificationParent", 0) }
         rowCtrlCls?.declaredMethods?.firstOrNull {
             it.name == "moveChildTo" && it.parameterCount == 2
         }?.let { m ->
@@ -436,7 +739,7 @@ internal object StatusBarNotifyIconHook {
                     try {
                         val res = chain.proceed()
                         if (prefs.enabled) {
-                            val row = chain.thisObject?.let { readField(it, "mView") }
+                            val row = chain.thisObject?.let { rowCtrlViewField?.get(it) }
                             if (row != null) refreshGroupSummaryInStatusBar(row)
                         }
                         res
@@ -455,7 +758,7 @@ internal object StatusBarNotifyIconHook {
                     val res = chain.proceed()
                     if (prefs.enabled && movingChild.get() != true) {
                         val self = chain.thisObject
-                        val parent = self?.let { callNoArg(it, "getNotificationParent") } ?: self
+                        val parent = self?.let { runCatching { rowGetParentMethod?.invoke(it) }.getOrNull() } ?: self
                         if (parent != null) refreshGroupSummaryInStatusBar(parent)
                     }
                     res
@@ -464,8 +767,8 @@ internal object StatusBarNotifyIconHook {
     }
 
     private fun refreshGroupSummaryInStatusBar(row: Any) {
-        val entry = callNoArg(row, "getEntry") ?: return
-        val sbn = readField(entry, "mSbn") as? StatusBarNotification ?: return
+        val entry = runCatching { rowGetEntryMethod?.invoke(row) }.getOrNull() ?: return
+        val sbn = getEntrySbn(entry) ?: return
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) return
         val mgr = currentIconManager() ?: return
         val update = iconManagerUpdateIcons ?: return
@@ -473,7 +776,7 @@ internal object StatusBarNotifyIconHook {
     }
 
     // =========================================================================
-    // 4. Media notification app badge icon (media card / island / QS media panel)
+    // 4. Media notification app badge icon (direct zero-wrapper intercepts)
     // =========================================================================
 
     private fun installMediaBadgeBindings(loader: ClassLoader) {
@@ -485,29 +788,31 @@ internal object StatusBarNotifyIconHook {
             val bind = cls.declaredMethods.firstOrNull {
                 it.name == "bindMediaData" && it.parameterCount == 1
             }?.apply { isAccessible = true } ?: return@forEach
-            XposedBridge.hookMethod(bind, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val controller = param.thisObject ?: return
-                    runCatching { bindMediaCardBadge(controller) }
+            XposedBridge.framework().hook(bind)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val res = chain.proceed()
+                    val controller = chain.thisObject
+                    if (controller != null) runCatching { bindMediaCardBadge(controller) }
+                    res
                 }
-            })
         }
-        // Hook Control Center expanded media panel app badge via SystemUI plugin loader
         val pluginFactory = findClass(loader, "$SYSTEM_UI.shared.plugins.PluginInstance\$PluginFactory")
         pluginFactory?.declaredMethods?.firstOrNull {
             it.name == "createPluginContext" && it.parameterCount == 0
         }?.let { m ->
             m.isAccessible = true
-            XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val ctx = param.result as? Context ?: return
-                    if (ctx.packageName == "miui.systemui.plugin") {
+            XposedBridge.framework().hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val res = chain.proceed()
+                    val ctx = res as? Context
+                    if (ctx != null && ctx.packageName == "miui.systemui.plugin") {
                         installControlCenterMediaBadge(ctx.classLoader)
                     }
+                    res
                 }
-            })
         }
-        // Also hook already-loaded plugin if present
         val injector = findClass(loader, "com.miui.systemui.plugin.PluginInstanceInjector")
             ?: findClass(loader, "$SYSTEM_UI.shared.plugins.PluginInstance")
         runCatching {
@@ -524,29 +829,32 @@ internal object StatusBarNotifyIconHook {
                 it.parameterTypes[0] == String::class.java
         }?.let { m ->
             m.isAccessible = true
-            XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            XposedBridge.framework().hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val res = chain.proceed()
                     val current = prefs
-                    if (!current.enabled || !current.mediaNotifyIcon) return
-                    val pkg = param.args[0] as? String ?: return
-                    val header = param.thisObject as? View ?: return
-                    val sbn = findMediaNotificationForPackage(pkg) ?: return
-                    val badge = buildMediaBadgeBitmap(header.context, sbn, current) ?: return
-                    param.result = BitmapDrawable(header.resources, badge)
+                    if (!current.enabled || !current.mediaNotifyIcon) return@intercept res
+                    val pkg = chain.getArg(0) as? String ?: return@intercept res
+                    val header = chain.thisObject as? View ?: return@intercept res
+                    val sbn = findMediaNotificationForPackage(pkg) ?: return@intercept res
+                    val badge = buildMediaBadgeBitmap(header.context, sbn, current) ?: return@intercept res
                     if (Looper.myLooper() == Looper.getMainLooper()) clearMediaBadgeHostStyle(header)
                     else header.post { clearMediaBadgeHostStyle(header) }
+                    BitmapDrawable(header.resources, badge)
                 }
-            })
         }
         headerCls.declaredMethods.firstOrNull {
             it.name == "prepareShowPanel" && it.parameterCount == 0
         }?.let { m ->
             m.isAccessible = true
-            XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    (param.thisObject as? View)?.let(::clearMediaBadgeHostStyle)
+            XposedBridge.framework().hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val res = chain.proceed()
+                    (chain.thisObject as? View)?.let(::clearMediaBadgeHostStyle)
+                    res
                 }
-            })
         }
     }
 
@@ -609,10 +917,9 @@ internal object StatusBarNotifyIconHook {
 
     private fun buildMediaBadgeBitmap(context: Context, sbn: StatusBarNotification, current: NotifyIconPrefs): Bitmap? {
         val smallIcon = sbn.notification?.smallIcon ?: return null
-        val rawDrawable = smallIcon.loadDrawable(context) ?: return null
+        val pkgName = resolveRealPackageName(sbn)
+        val rawDrawable = loadIconDrawableSafely(context, smallIcon, pkgName) ?: return null
         val isGrayscale = ContrastBitmapHelper.isGrayscaleIcon(context, rawDrawable, current.useSystemInversion)
-        val pkgName = sbn.notification.extras?.getString("app_package")?.takeIf { it.isNotBlank() }
-            ?: sbn.packageName
         val rule = if (current.iconRuleFix) AnipRuleRepository.getEntry(pkgName) else null
         val useRule = rule != null && current.isPackageRuleEnabled(pkgName) &&
             (!isGrayscale || current.isPackageOverlay(pkgName, rule.defaultOverlay))
@@ -681,7 +988,7 @@ internal object StatusBarNotifyIconHook {
     private fun loadNativeMediaIcon(context: Context, data: Any, controller: Any): Drawable? {
         val icon = readField(data, "appIcon") as? Icon
         if (icon != null) {
-            icon.loadDrawable(context)?.let { return it }
+            runCatching { icon.loadDrawable(context) }.getOrNull()?.let { return it }
         }
         val acquire = controller.javaClass.declaredMethods.firstOrNull {
             it.name == "acquireApplicationIcon" && it.parameterCount == 1
@@ -693,6 +1000,16 @@ internal object StatusBarNotifyIconHook {
     // Host SystemUI lookups (never retain entries/notifications across calls)
     // =========================================================================
 
+    private fun getEntrySbn(entry: Any): StatusBarNotification? =
+        runCatching {
+            val f = entrySbnField
+            if (f != null && entryClass?.isInstance(entry) == true) {
+                f.get(entry) as? StatusBarNotification
+            } else {
+                readField(entry, "mSbn") as? StatusBarNotification
+            }
+        }.getOrNull()
+
     private fun currentIconManager(): Any? {
         iconManagerRef?.get()?.let { return it }
         val app = hostApp ?: return null
@@ -700,14 +1017,17 @@ internal object StatusBarNotifyIconHook {
         val provider = readField(component, "iconManagerProvider")
             ?: readField(component, "provideIconManagerProvider")
             ?: return null
-        return callNoArg(provider, "get")
+        return callNoArg(provider, "get")?.also { iconManagerRef = WeakReference(it) }
     }
 
     private fun refreshStatusBarIcons() {
         val mgr = currentIconManager() ?: return
         val update = iconManagerUpdateIcons ?: return
-        val collection = readField(mgr, "notifCollection") ?: return
-        val entries = callNoArg(collection, "getAllNotifs") as? Collection<*> ?: return
+        val collection = runCatching { iconManagerNotifCollectionField?.get(mgr) }.getOrNull()
+            ?: readField(mgr, "notifCollection") ?: return
+        val getAll = notifCollectionGetAllMethod ?: findMethod(collection.javaClass, "getAllNotifs", 0)
+            ?.also { notifCollectionGetAllMethod = it } ?: return
+        val entries = runCatching { getAll.invoke(collection) as? Collection<*> }.getOrNull() ?: return
         entries.filterNotNull().forEach { entry ->
             runCatching { update.invoke(mgr, entry) }
         }
@@ -726,13 +1046,12 @@ internal object StatusBarNotifyIconHook {
     private fun currentNotifications(): Sequence<StatusBarNotification>? {
         if (Looper.myLooper() != Looper.getMainLooper()) return null
         val mgr = currentIconManager() ?: return null
-        val collection = readField(mgr, "notifCollection") ?: return null
-        val entries = callNoArg(collection, "getAllNotifs") as? Collection<*> ?: return null
-        val field = entrySbnField
-        return entries.asSequence().filterNotNull().mapNotNull { entry ->
-            (if (field != null && entryClass?.isInstance(entry) == true) field.get(entry) else readField(entry, "mSbn"))
-                as? StatusBarNotification
-        }
+        val collection = runCatching { iconManagerNotifCollectionField?.get(mgr) }.getOrNull()
+            ?: readField(mgr, "notifCollection") ?: return null
+        val getAll = notifCollectionGetAllMethod ?: findMethod(collection.javaClass, "getAllNotifs", 0)
+            ?.also { notifCollectionGetAllMethod = it } ?: return null
+        val entries = runCatching { getAll.invoke(collection) as? Collection<*> }.getOrNull() ?: return null
+        return entries.asSequence().filterNotNull().mapNotNull(::getEntrySbn)
     }
 
     private fun findMediaNotificationForPackage(packageName: String): StatusBarNotification? {
@@ -777,6 +1096,25 @@ internal object StatusBarNotifyIconHook {
             c = c.superclass
         }
         return null
+    }
+
+    private fun findAllMethods(cls: Class<*>, name: String, predicate: (Method) -> Boolean): List<Method> {
+        val result = ArrayList<Method>()
+        val seen = HashSet<String>()
+        var c: Class<*>? = cls
+        while (c != null && c != Object::class.java) {
+            c.declaredMethods.forEach { m ->
+                if (m.name == name && predicate(m)) {
+                    val sig = m.parameterTypes.joinToString(",") { it.name }
+                    if (seen.add(sig)) {
+                        m.isAccessible = true
+                        result.add(m)
+                    }
+                }
+            }
+            c = c.superclass
+        }
+        return result
     }
 
     private fun callNoArg(obj: Any, name: String): Any? =

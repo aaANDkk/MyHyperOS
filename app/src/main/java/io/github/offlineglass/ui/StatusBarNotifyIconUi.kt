@@ -210,6 +210,13 @@ internal fun StatusBarNotifyIconPage(
                         onCheckedChange = { save(prefs.copy(iconRuleFix = it)) },
                     )
                     MSwitchPreference(
+                        title = "未收录图标使用占位符",
+                        summary = "当应用未在 ANIP 优化名单中且提供彩色图标时，使用单色消息占位图标替代",
+                        checked = prefs.usePlaceholder,
+                        enabled = prefs.enabled,
+                        onCheckedChange = { save(prefs.copy(usePlaceholder = it)) },
+                    )
+                    MSwitchPreference(
                         title = "自动更新优化名单",
                         summary = "每 24 小时打开管理器时自动从云端检查并同步最新 ANIP 规则包",
                         checked = prefs.autoUpdateRules,
