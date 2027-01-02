@@ -13,7 +13,9 @@ import android.graphics.RectF
 import android.graphics.drawable.AnimationDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.Icon
+import android.graphics.drawable.VectorDrawable
 import android.util.LruCache
 import java.lang.reflect.Method
 import java.util.WeakHashMap
@@ -89,40 +91,81 @@ internal object ContrastBitmapHelper {
 
     @Synchronized
     fun isGrayscale(drawable: Drawable): Boolean = runCatching {
-        when (drawable) {
+        var target: Drawable = drawable
+        while (target is DrawableWrapper) {
+            target = target.drawable ?: break
+        }
+        when (target) {
             is BitmapDrawable -> {
-                val bmp = drawable.bitmap ?: return@runCatching false
+                val bmp = target.bitmap ?: return@runCatching false
                 isGrayscaleBitmap(bmp)
             }
-            is AnimationDrawable -> drawable.numberOfFrames > 0 && isGrayscale(drawable.getFrame(0))
+            is AnimationDrawable -> target.numberOfFrames > 0 && isGrayscale(target.getFrame(0))
+            is VectorDrawable -> {
+                // Compliant Android notification VectorDrawables (even with colored/gradient fill like
+                // FlClash's ic_service.xml) are alpha-mask silhouettes and should be force-tinted
+                // black/white like AOSP ContrastColorUtil, as long as they have a transparent canvas
+                // rather than a full-bleed opaque square.
+                val width = target.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
+                val height = target.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
+                val bmp = rasterizeIntoCompact(target, width, height) ?: return@runCatching false
+                hasTransparentSilhouette(bmp, width, height)
+            }
             else -> {
-                val width = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
-                val height = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
-                val bmp = compactBitmap ?: Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also {
-                    compactBitmap = it
-                    compactCanvas = Canvas(it)
-                }
-                val canvas = compactCanvas ?: return@runCatching false
-                canvas.drawColor(0, PorterDuff.Mode.SRC)
-                val srcW = drawable.intrinsicWidth.takeIf { it > 0 } ?: width
-                val srcH = drawable.intrinsicHeight.takeIf { it > 0 } ?: height
-                val left = drawable.bounds.left
-                val top = drawable.bounds.top
-                val right = drawable.bounds.right
-                val bottom = drawable.bounds.bottom
-                val saveCount = canvas.save()
-                try {
-                    canvas.scale(width.toFloat() / srcW, height.toFloat() / srcH)
-                    drawable.setBounds(0, 0, srcW, srcH)
-                    drawable.draw(canvas)
-                } finally {
-                    canvas.restoreToCount(saveCount)
-                    drawable.setBounds(left, top, right, bottom)
-                }
+                val width = target.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
+                val height = target.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(64) ?: 64
+                val bmp = rasterizeIntoCompact(target, width, height) ?: return@runCatching false
                 scanGrayscaleRect(bmp, width, height)
             }
         }
     }.getOrDefault(false)
+
+    private fun rasterizeIntoCompact(drawable: Drawable, width: Int, height: Int): Bitmap? {
+        val bmp = compactBitmap ?: Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also {
+            compactBitmap = it
+            compactCanvas = Canvas(it)
+        }
+        val canvas = compactCanvas ?: return null
+        canvas.drawColor(0, PorterDuff.Mode.SRC)
+        val srcW = drawable.intrinsicWidth.takeIf { it > 0 } ?: width
+        val srcH = drawable.intrinsicHeight.takeIf { it > 0 } ?: height
+        val left = drawable.bounds.left
+        val top = drawable.bounds.top
+        val right = drawable.bounds.right
+        val bottom = drawable.bounds.bottom
+        val saveCount = canvas.save()
+        try {
+            canvas.scale(width.toFloat() / srcW, height.toFloat() / srcH)
+            drawable.setBounds(0, 0, srcW, srcH)
+            drawable.draw(canvas)
+        } finally {
+            canvas.restoreToCount(saveCount)
+            drawable.setBounds(left, top, right, bottom)
+        }
+        return bmp
+    }
+
+    /**
+     * Returns true when a VectorDrawable has a genuine transparent background silhouette
+     * (>= 20% transparent pixels and non-empty foreground), rejecting full-bleed opaque squares.
+     */
+    private fun hasTransparentSilhouette(bitmap: Bitmap, width: Int, height: Int): Boolean {
+        val size = width * height
+        if (size <= 0) return false
+        if (pixelBuffer.size < size) pixelBuffer = IntArray(size)
+        bitmap.getPixels(pixelBuffer, 0, width, 0, 0, width, height)
+        var transparentCount = 0
+        var opaqueCount = 0
+        for (i in 0 until size) {
+            val alpha = pixelBuffer[i] ushr 24
+            if (alpha < 50) {
+                transparentCount++
+            } else {
+                opaqueCount++
+            }
+        }
+        return opaqueCount > 0 && transparentCount * 5 >= size
+    }
 
     private fun isGrayscaleBitmap(bitmap: Bitmap): Boolean {
         if (bitmap.isRecycled) return false

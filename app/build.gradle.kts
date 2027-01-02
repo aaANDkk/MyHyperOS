@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.aaandkk.myhyperos"
         minSdk = 35
         targetSdk = 37
-        versionCode = 57
-        versionName = "2.1.6"
+        versionCode = 58
+        versionName = "2.1.7"
         ndk {
             abiFilters += "arm64-v8a"
         }
