@@ -1,0 +1,84 @@
+name: Build HyperRoundCorners (Glasmio) Module
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "hyper-round-corners-glasmio/**"
+      - ".github/workflows/build-glasmio-corners.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK 28.2.13676358 & CMake 3.22.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1" >/dev/null
+
+      - name: Build Glasmio Zygisk module ZIP
+        id: build
+        shell: bash
+        working-directory: hyper-round-corners-glasmio
+        run: |
+          set +e
+          chmod +x build.sh
+          ./build.sh 2>&1 | tee build.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            grep -E "error:|FAILED:|CMake Error" build.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$STATUS"
+          fi
+          set -euo pipefail
+          ZIP_PATH=$(find build -maxdepth 1 -name "HyperRoundCorners-Glasmio-*.zip" | head -n 1)
+          test -n "$ZIP_PATH"
+          VERSION=$(sed -n 's/^version=//p' module/module.prop)
+          echo "zip_path=hyper-round-corners-glasmio/$ZIP_PATH" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$(basename "$ZIP_PATH")" >> "$GITHUB_OUTPUT"
+          echo "tag=hrc-${VERSION}" >> "$GITHUB_OUTPUT"
+          ls -lh "$ZIP_PATH"
+
+      - name: Upload Module ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.zip_name }}
+          path: ${{ steps.build.outputs.zip_path }}
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build.outputs.tag }}
+          name: "Hyper Round Corners (Glasmio) ${{ steps.build.outputs.tag }}"
+          make_latest: false
+          body: |
+            ## Hyper Round Corners (Glasmio) — `${{ steps.build.outputs.tag }}`
+
+            基于 [NEORUAA/HyperRoundCorners](https://github.com/NEORUAA/HyperRoundCorners)（Apache-2.0）修改的 **Glasmio G2 连续曲率** Magisk / KernelSU / Zygisk Next 模块。
+
+            ### 修改与优化亮点
+            - **全管线切换为 Glasmio G2 连续曲率（`REACH = 1.52866495`）**：
+              - `continuous_shape.cpp`：以双变量多项式精确拟合 Glasmio 3 段 G2 三次 Bézier（零牛顿迭代求解，保留 `CornerBuilder` 16 项缓存与 16×4 `PathCache`），覆盖常规平滑圆角、经典模糊裁剪与横/竖向平滑胶囊
+              - `glass_normals.cpp`：保留全 GPU `RGBA_F16` `SkRuntimeEffect` 法线渲染与 256 项 / 32 MB LRU 扩容；因 Glasmio 肩部更紧（`1.5287` vs Kyant `1.6667`），**MiGlass 法线纹理面积再减约 15%**；按 Glasmio 全局最小曲率半径 `rho_min = 0.56046` 将单段 Voronoi 阈值精准下调至 `0.52` 杜绝胶囊深内缩法线瑕疵
+              - `material_bloom.cpp`：在 SkSL 中同步切换为与 `continuous_shape.cpp` 比特一致的 Glasmio 多项式（移除四次方程与曲率牛顿求解），匹配 `0.52` 单段阈值
+            - **100% 保留上游核心架构**：Zygisk API v4 + Zygisk Next HyOS Runtime API、`< 0.05 ms` 开机 `hwui-cache`、通用 MiniDebugInfo 符号定位、Fail-Closed ABI 校验与 WebUI 应用范围管理
+            - 移除指向上游原版的 `updateJson`，避免 KernelSU 自动覆盖回原版 Kyant 曲线
+
+            ### 搭配建议
+            - 刷入本 ZIP 后重启设备，配合 **MyHyperOS `v2.1.1+`**（系统级圆角曲率已全部移交底层 HWUI，保留自定义圆角半径大小缩放）可实现**全系统 120Hz 零掉帧 + 统一 Glasmio G2 曲率**。
+          files: ${{ steps.build.outputs.zip_path }}
